@@ -3694,14 +3694,14 @@ public class SNTUI extends JDialog {
             (new DynamicCmdRunner(WekaModelLoader.class, null)).run();
         });
         ScriptRecorder.setRecordingCall(mi5, "snt.getUI().runCommand(\"From Labkit/TWS Model...\")");
-        GuiUtils.MenuItems.addSeparator(secLayerMenu, "Create:");
+        GuiUtils.MenuItems.addSeparator(secLayerMenu, "Create:", "https://imagej.net/plugins/snt/manual#creating-secondary-layers");
         secLayerMenu.add(mi1);
-        GuiUtils.MenuItems.addSeparator(secLayerMenu, "Load Precomputed:");
+        GuiUtils.MenuItems.addSeparator(secLayerMenu, "Load Precomputed:", "https://imagej.net/plugins/snt/manual#loading-secondary-layers");
         secLayerMenu.add(mi3);
         secLayerMenu.add(mi2);
-        GuiUtils.MenuItems.addSeparator(secLayerMenu, "Load from Model:");
+        GuiUtils.MenuItems.addSeparator(secLayerMenu, "Load from Model:", "https://imagej.net/plugins/snt/manual#loading-secondary-layers");
         secLayerMenu.add(mi5);
-        GuiUtils.MenuItems.addSeparator(secLayerMenu, "Dispose/Disable:");
+        GuiUtils.MenuItems.addSeparator(secLayerMenu, "Dispose/Disable:", "https://imagej.net/plugins/snt/manual#tracing-on-secondary-image");
         secLayerMenu.add(mi4);
         secLayerMenu.addSeparator();
         final JMenuItem mi6 = GuiUtils.MenuItems.openHelpURL("Help on Secondary Layers",
@@ -4176,7 +4176,7 @@ public class SNTUI extends JDialog {
     private JMenu autoTracingMenu(final JTabbedPane tabbedPane) {
         final JMenu menu = new JMenu("Auto-trace");
 
-        GuiUtils.MenuItems.addSeparator(menu, "Guided:");
+        GuiUtils.MenuItems.addSeparator(menu, "Guided Tracing:", "https://imagej.net/plugins/snt/manual#guided-auto-trace");
         final JMenuItem jmiGuided = new JMenuItem("Guided Auto-trace...");
         jmiGuided.setIcon(IconFactory.menuIcon(GLYPH.WIZARD));
         jmiGuided.setToolTipText("<HTML>Reconstructs neurons: walks through data check,<br>example paths, training, region, and tracing");
@@ -4278,7 +4278,11 @@ public class SNTUI extends JDialog {
                 Parameters are entered manually (see Interactive Tracing to learn them).""");
         menu.add(jmiBinaryFile);
         CalloutManager.add(menu, CalloutManager.AUTO,
-                String.format("Use the <i>%s</i> menu for fully-automated<br>reconstruction tasks.", menu.getText()),
+                String.format("Use the <i>%s</i> menu for fully-automated reconstruction tasks.<br>" +
+                        "Unsure which commands to run?<br>" +
+                        "Use <b>Guided Tracing commands</b>: These will walk you through<br>" +
+                        "image checks, example paths, and how to use learned parameters<br>" +
+                        "to tune auto-tracing.", menu.getText()),
                 calloutGroup(), 2);
         return menu;
     }
@@ -4379,7 +4383,7 @@ public class SNTUI extends JDialog {
                 "Computes frequency histograms for measurements of complete arbors"));
         analysisMenu.add(pathManagerMirror("Two-Dimensional Histograms...", GLYPH.CHART_AREA,
                 "Computes distributions of 2-dimensional data (3D histograms)"));
-        GuiUtils.MenuItems.addSeparator(analysisMenu, "Atlas Annotations:");
+        GuiUtils.MenuItems.addSeparator(analysisMenu, "Atlas Annotations:", "https://imagej.net/plugins/snt/manual#annotation-graph");
         addAtlasItems(analysisMenu);
         GuiUtils.MenuItems.addSeparator(analysisMenu, "Visualization:", "https://imagej.net/plugins/snt/manual#cell-based-color-mapping");
         analysisMenu.add(pathManagerMirror("Cell-based Color Mapping...", GLYPH.COLOR2,
@@ -5157,7 +5161,7 @@ public class SNTUI extends JDialog {
         final JPopupMenu optionsMenu = new JPopupMenu();
         aStarOptionsButton = GuiUtils.Buttons.OptionsButton(GLYPH.MATH, 1f, optionsMenu);
         GuiUtils.addTooltip(aStarOptionsButton, "Algorithm settings");
-        GuiUtils.MenuItems.addSeparator(optionsMenu, "Data Structure:");
+        GuiUtils.MenuItems.addSeparator(optionsMenu, "Data Structure:", "https://imagej.net/plugins/snt/manual#algorithm-settings");
 
         final ButtonGroup dataStructureButtonGroup = new ButtonGroup();
 
@@ -5178,7 +5182,7 @@ public class SNTUI extends JDialog {
             });
         });
 
-        GuiUtils.MenuItems.addSeparator(optionsMenu, "Cost Function:");
+        GuiUtils.MenuItems.addSeparator(optionsMenu, "Cost Function:", "https://imagej.net/plugins/snt/manual#algorithm-settings");
         final ButtonGroup costFunctionButtonGroup = new ButtonGroup();
         final Map<String, SNT.CostType> costMap = new  LinkedHashMap<>();
         costMap.put("Reciprocal of Intensity (Default)", SNT.CostType.RECIPROCAL);
@@ -5214,7 +5218,7 @@ public class SNTUI extends JDialog {
         });
         optionsMenu.add(tuneCost);
 
-        GuiUtils.MenuItems.addSeparator(optionsMenu, "Image Statistics:");
+        GuiUtils.MenuItems.addSeparator(optionsMenu, "Image Statistics:", "https://imagej.net/plugins/snt/manual#algorithm-settings");
         autoRbmi = new JRadioButtonMenuItem("Compute Real-Time", plugin.getUseSubVolumeStats());
         autoRbmi.setToolTipText("Default. Re-calculates local statistics as you trace new image sections");
         final JRadioButtonMenuItem onceRbmi = new JRadioButtonMenuItem("Compute Now For Whole Image", false);
@@ -5287,7 +5291,7 @@ public class SNTUI extends JDialog {
                 onceRbmi.setSelected(true);
             }
         });
-        GuiUtils.MenuItems.addSeparator(optionsMenu, "Tracing Mode:");
+        GuiUtils.MenuItems.addSeparator(optionsMenu, "Tracing Mode:", "https://imagej.net/plugins/snt/manual#algorithm-settings");
         final ButtonGroup tracingModeButtonGroup = new ButtonGroup();
         standardTracingRbmi = new JRadioButtonMenuItem("Standard", !plugin.rubberBandTracing);
         final JRadioButtonMenuItem rubberBandTracingRbmi = new JRadioButtonMenuItem("Live Preview", plugin.rubberBandTracing);
@@ -5477,7 +5481,7 @@ public class SNTUI extends JDialog {
         final JPopupMenu menu = new JPopupMenu();
 
         // Display Filters
-        GuiUtils.MenuItems.addSeparator(menu, "Path Display Filters:");
+        GuiUtils.MenuItems.addSeparator(menu, "Path Display Filters:", "https://imagej.net/plugins/snt/manual#path-display-filters");
         final JCheckBoxMenuItem selPaths = GuiUtils.MenuItems.checkboxMenuItem("Only Selected Paths",
                 showPathsSelected.isSelected(),
                 e -> showPathsSelected.setSelected(((JCheckBoxMenuItem) e.getSource()).isSelected()),
@@ -5506,7 +5510,7 @@ public class SNTUI extends JDialog {
         menu.add(activeCT);
 
         // Rendering
-        GuiUtils.MenuItems.addSeparator(menu, "Rendering:");
+        GuiUtils.MenuItems.addSeparator(menu, "Rendering:", "https://imagej.net/plugins/snt/manual#-path-rendering");
         final JCheckBoxMenuItem diameters = GuiUtils.MenuItems.checkboxMenuItem("Draw Diameters",
                 diametersCheckBox.isSelected(),
                 e -> diametersCheckBox.setSelected(((JCheckBoxMenuItem) e.getSource()).isSelected()),
@@ -5516,7 +5520,7 @@ public class SNTUI extends JDialog {
         if (plugin.isStreamMode()) diameters.setToolTipText(InternalUtils.getCropOnlyTooltip());
         menu.add(diameters);
 
-        GuiUtils.MenuItems.addSeparator(menu, "Tracing:");
+        GuiUtils.MenuItems.addSeparator(menu, "Tracing:", "https://imagej.net/plugins/snt/manual#-cursor-auto-snapping");
         final JCheckBoxMenuItem snap = GuiUtils.MenuItems.checkboxMenuItem("Cursor Auto-snapping",
                 useSnapWindow.isSelected(),
                 e -> {

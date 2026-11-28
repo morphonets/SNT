@@ -4328,6 +4328,12 @@ public class GuiUtils {
 				};
 				addMouseListener(ma);
 				addMouseMotionListener(ma);
+				// No mouseExited is delivered if the menu closes under a stationary pointer
+				// (e.g., ESC), so reset the hover state whenever the label is hidden
+				addHierarchyListener(e -> {
+					if ((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && !isShowing())
+						update(false, null);
+				});
 			}
 
 			private void ensureIcons() {
@@ -5537,20 +5543,8 @@ public class GuiUtils {
 				protected void paintComponent(final Graphics g) {
 					super.paintComponent(g);
 					if (getModel().getRowCount() == 0) {
-						final Graphics2D g2 = (Graphics2D) g;
-						GuiUtils.setRenderingHints(g2);
-						g2.setColor(IconFactory.disabledColor());
-						final FontMetrics fm = g2.getFontMetrics();
-						final String primary = line1.get();
-						final String secondary = (line2 != null) ? line2.get() : null;
-						final int lineH = fm.getHeight();
-						final int totalH = (secondary != null) ? lineH * 2 : lineH;
-						final Rectangle visible = getVisibleRect();
-						final int y1 = visible.y + (visible.height - totalH) / 2 + fm.getAscent();
-						g2.drawString(primary, visible.x + (visible.width - fm.stringWidth(primary)) / 2, y1);
-						if (secondary != null) {
-							g2.drawString(secondary, visible.x + (visible.width - fm.stringWidth(secondary)) / 2, y1 + lineH);
-						}
+						drawCenteredPlaceholder(this, (Graphics2D) g, line1.get(),
+								(line2 != null) ? line2.get() : null);
 					}
 				}
 			};
@@ -5896,6 +5890,59 @@ public class GuiUtils {
 			return mi;
 		}
 
+	}
+
+	/**
+	 * Draws one or two lines of centered placeholder text over the visible
+	 * area of a component, in the disabled color.
+	 *
+	 * @param c         the component being painted
+	 * @param g2        the graphics context of the component
+	 * @param primary   the primary line (never {@code null})
+	 * @param secondary the secondary line, drawn below the primary one (may be {@code null})
+	 */
+	private static void drawCenteredPlaceholder(final JComponent c, final Graphics2D g2,
+	                                            final String primary, final String secondary) {
+		setRenderingHints(g2);
+		g2.setColor(IconFactory.disabledColor());
+		final FontMetrics fm = g2.getFontMetrics();
+		final int lineH = fm.getHeight();
+		final int totalH = (secondary != null) ? lineH * 2 : lineH;
+		final Rectangle visible = c.getVisibleRect();
+		final int y1 = visible.y + (visible.height - totalH) / 2 + fm.getAscent();
+		g2.drawString(primary, visible.x + (visible.width - fm.stringWidth(primary)) / 2, y1);
+		if (secondary != null) {
+			g2.drawString(secondary, visible.x + (visible.width - fm.stringWidth(secondary)) / 2, y1 + lineH);
+		}
+	}
+
+	/** Utility methods for {@link JList}s. */
+	public static class Lists {
+
+		private Lists() {
+		}
+
+		/**
+		 * Returns a JList that draws centered placeholder text when its model
+		 * is empty. The supplier allows the text to change dynamically.
+		 *
+		 * @param model       the list model
+		 * @param placeholder supplier for the placeholder text (never {@code null})
+		 * @param <E>         the type of the list elements
+		 * @return a JList that paints the placeholder when it has no elements
+		 */
+		public static <E> JList<E> listWithPlaceholder(final ListModel<E> model,
+		                                               final Supplier<String> placeholder) {
+			return new JList<>(model) {
+				@Override
+				protected void paintComponent(final Graphics g) {
+					super.paintComponent(g);
+					if (getModel().getSize() == 0) {
+						drawCenteredPlaceholder(this, (Graphics2D) g, placeholder.get(), null);
+					}
+				}
+			};
+		}
 	}
 
 	/** Utility methods for expanding, collapsing, and scrolling {@link JTree}s. */

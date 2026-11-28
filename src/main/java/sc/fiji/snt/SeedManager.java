@@ -495,10 +495,10 @@ public class SeedManager extends JPanel {
         jmi.setToolTipText("Remove selected seed(s) from the overlay");
         jmi.addActionListener(e -> deleteSelected());
         menu.add(jmi);
-        GuiUtils.MenuItems.addSeparator(menu, "Adjust:");
+        GuiUtils.MenuItems.addSeparator(menu, "Adjust:", "https://imagej.net/plugins/snt/seeds#contextual-menu");
         menu.add(getScaleConfidenceMenu());
         menu.add(getScaleRadiusMenu());
-        GuiUtils.MenuItems.addSeparator(menu, "Combine:");
+        GuiUtils.MenuItems.addSeparator(menu, "Combine:", "https://imagej.net/plugins/snt/seeds#contextual-menu");
         jmi = new JMenuItem("Merge by Distance...", IconFactory.menuIcon(IconFactory.GLYPH.ARROWS_TO_CIRCLE));
         jmi.setToolTipText("Merges nearby seeds, replacing them with centroids");
         jmi.addActionListener(e -> mergeSeeds());
@@ -512,15 +512,15 @@ public class SeedManager extends JPanel {
                 + "together<br>(same frame), e.g., maxima detected in each channel of a double label");
         jmi.addActionListener(e -> colocalizeSeeds());
         menu.add(jmi);
-        GuiUtils.MenuItems.addSeparator(menu, "Analyze:");
+        GuiUtils.MenuItems.addSeparator(menu, "Analyze:", "https://imagej.net/plugins/snt/seeds#contextual-menu");
         jmi = new JMenuItem("Nearest Neighbor Distribution...", IconFactory.menuIcon(IconFactory.GLYPH.CHART));
         jmi.setToolTipText("Histogram of nearest-neighbor distances of the selected seeds (all listed seeds if "
                 + "none is selected). Helps spot multiple hits on the same spot");
         jmi.addActionListener(e -> showNNDistribution());
         menu.add(jmi);
-        GuiUtils.MenuItems.addSeparator(menu, "Seed Reviews:");
+        GuiUtils.MenuItems.addSeparator(menu, "Seed Reviews:", "https://imagej.net/plugins/snt/curation#seed-review");
         menu.add(buildSendToCurationSubmenu());
-        GuiUtils.MenuItems.addSeparator(menu, "Table Controls:");
+        GuiUtils.MenuItems.addSeparator(menu, "Table Controls:", "https://imagej.net/plugins/snt/seeds#contextual-menu");
 
         menu.add(GuiUtils.Tables.resetAndResizeColumnsMenuItem(
                 seedTable, () -> recordComment("Seed Manager: resizeColumns()"),
@@ -1227,7 +1227,7 @@ public class SeedManager extends JPanel {
 
     private JPopupMenu importMenu() {
         final JPopupMenu menu = new JPopupMenu();
-        GuiUtils.MenuItems.addSeparator(menu, "Import Seeds:");
+        GuiUtils.MenuItems.addSeparator(menu, "Import Seeds:", "https://imagej.net/plugins/snt/seeds#importing-seeds");
         JMenuItem jmi = new JMenuItem("From CSV File...", IconFactory.menuIcon(IconFactory.GLYPH.TABLE));
         jmi.setToolTipText("Loads seeds from tabular data");
         menu.add(jmi);
@@ -1261,7 +1261,7 @@ public class SeedManager extends JPanel {
 
     private JPopupMenu exportMenu() {
         final JPopupMenu menu = new JPopupMenu();
-        GuiUtils.MenuItems.addSeparator(menu, "Export Seeds:");
+        GuiUtils.MenuItems.addSeparator(menu, "Export Seeds:", "https://imagej.net/plugins/snt/seeds#exporting-seeds");
         JMenuItem jmi = new JMenuItem("To CSV File...", IconFactory.menuIcon(IconFactory.GLYPH.TABLE));
         menu.add(jmi);
         jmi.addActionListener(e -> exportToFile());
@@ -1301,7 +1301,7 @@ public class SeedManager extends JPanel {
         final JPopupMenu menu = new JPopupMenu();
         final String hint = "Not sure which detector to use? Try <i>Auto-trace &gt; Guided Feature Detection...</i>";
 
-        GuiUtils.MenuItems.addSeparator(menu, "Detectors on Traced Paths:");
+        GuiUtils.MenuItems.addSeparator(menu, "Detectors on Traced Paths:", "https://imagej.net/plugins/snt/seeds#swellings-and-maxima");
         addDetectorItem(menu, "Detect Swellings (From Radii)...", GLYPH.DOTCIRCLE, Detector.SWELLINGS,
                 "Detects boutons/varicosities along traced paths from\n" +
                         "radius (and, optionally, intensity) profiles. Requires fitted radii", null);
@@ -1315,7 +1315,7 @@ public class SeedManager extends JPanel {
                 "Detects disconnected tracings that start close together,\n" +
                         "as if branching from a shared soma that wasn't imaged", null);
 
-        GuiUtils.MenuItems.addSeparator(menu, "Detectors on Image:");
+        GuiUtils.MenuItems.addSeparator(menu, "Detectors on Image:", "https://imagej.net/plugins/snt/seeds#somas");
         addDetectorItem(menu, "Detect Somas...", GLYPH.MARKER, Detector.SOMAS,
                 "Detects cell bodies in the current image, adding one seed per detected soma", null);
         addDetectorItem(menu, "Detect Tips (Learn From Paths)...", GLYPH.CROSSHAIR, Detector.TIPS,
@@ -1341,7 +1341,7 @@ public class SeedManager extends JPanel {
     private JPopupMenu seedTracingMenu() {
         final JPopupMenu menu = new JPopupMenu();
 
-        GuiUtils.MenuItems.addSeparator(menu, "Seeds as Roots/Somata:");
+        GuiUtils.MenuItems.addSeparator(menu, "Seeds as Roots/Somata:", "https://imagej.net/plugins/snt/seeds#seeds-as-roots--somata");
         JMenuItem jmi = new JMenuItem("Intensity Image (One Tree per Seed)...");
         jmi.addActionListener(e -> traceFromSeeds());
         jmi.setToolTipText("<HTML>Runs GWDT auto-tracing with <b>each seed as a tree root</b>.<br>" +
@@ -1359,7 +1359,7 @@ public class SeedManager extends JPanel {
                 "produces one tree per object.");
         menu.add(jmi);
 
-        GuiUtils.MenuItems.addSeparator(menu, "Seeds as Endpoints/Tips:");
+        GuiUtils.MenuItems.addSeparator(menu, "Seeds as Endpoints/Tips:", "https://imagej.net/plugins/snt/seeds#seeds-as-endpoints--tips");
         jmi = new JMenuItem("Intensity Image (Single Cell)...");
         jmi.addActionListener(e -> traceToSeeds());
         jmi.setToolTipText("<HTML>Runs GWDT single-cell auto-tracing <b>toward seeded endpoints</b>.<br>" +
@@ -1377,7 +1377,7 @@ public class SeedManager extends JPanel {
                 "component than the soma are reported as unreachable.");
         menu.add(jmi);
 
-        GuiUtils.MenuItems.addSeparator(menu, "Seeds as Waypoints / Path Attractors:");
+        GuiUtils.MenuItems.addSeparator(menu, "Seeds as Waypoints / Path Attractors:", "https://imagej.net/plugins/snt/seeds#seeds-as-waypoints--path-attractors");
         jmi = new JMenuItem("Intensity Image (Single Cell, Constrained)...");
         jmi.addActionListener(e -> traceThroughSeeds());
         jmi.setToolTipText("<HTML>Runs GWDT single-cell auto-tracing with <b>seeds as soft<br>" +

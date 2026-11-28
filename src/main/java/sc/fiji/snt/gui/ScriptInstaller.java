@@ -422,7 +422,7 @@ public class ScriptInstaller {
 		sMenu.add(reloadMI);
 
 		// Authoring tools, then the agent submenu
-		GuiUtils.MenuItems.addSeparator(sMenu, "Develop:");
+		GuiUtils.MenuItems.addSeparator(sMenu, "Develop:", "https://imagej.net/plugins/snt/scripting#develop-menu");
 		final JMenu submenu = new JMenu("New Script");
 		submenu.setIcon(IconFactory.menuIcon(GLYPH.PLUS));
 		sMenu.add(submenu);

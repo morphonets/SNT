@@ -25,8 +25,6 @@ package sc.fiji.snt;
 import java.awt.*;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
-import java.awt.event.MouseAdapter;
-import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.File;
@@ -120,10 +118,9 @@ public class FillManagerUI extends JDialog implements PathAndFillListener,
         pathAndFillManager = plugin.getPathAndFillManager();
         pathAndFillManager.addPathAndFillListener(this);
         listModel = new DefaultListModel<>();
-        fillList = new JList<>(listModel);
+        fillList = GuiUtils.Lists.listWithPlaceholder(listModel, () -> "No fillings currently exist");
         fillList.setCellRenderer(new FMCellRenderer());
         fillList.setVisibleRowCount(7);
-        fillList.setPrototypeCellValue(PrototypeFill.instance);
         fillList.setComponentPopupMenu(createListPopupMenu());
         SNTUI.InternalUtils.addHoldToToggleKeyListener(fillList, plugin);
         gUtils = new GuiUtils(this);
@@ -137,7 +134,7 @@ public class FillManagerUI extends JDialog implements PathAndFillListener,
 
         add(statusPanel(), c);
         c.gridy++;
-        addSeparator(" Search Type:", c);
+        addSeparator("Search Type:", c);
         final int storedPady = c.ipady;
         final Insets storedInsets = c.insets;
         c.ipady = 0;
@@ -146,7 +143,7 @@ public class FillManagerUI extends JDialog implements PathAndFillListener,
         ++c.gridy;
         c.ipady = storedPady;
         c.insets = storedInsets;
-        addSeparator(" Search Status:", c);
+        addSeparator("Search Status:", c);
         c.insets = new Insets(0, MARGIN, 0, MARGIN);
         add(currentThresholdLabel, c);
         ++c.gridy;
@@ -157,7 +154,7 @@ public class FillManagerUI extends JDialog implements PathAndFillListener,
         c.ipady = storedPady;
         c.insets = storedInsets;
 
-        addSeparator(" Distance Threshold for Fill Search:", c);
+        addSeparator("Distance Threshold for Fill Search:", c);
 
         final JPanel distancePanel = new JPanel(new GridBagLayout());
         final GridBagConstraints gdb = GuiUtils.defaultGbc();
@@ -205,6 +202,7 @@ public class FillManagerUI extends JDialog implements PathAndFillListener,
 
         // Row 4: Defaults button
         final JButton defaults = GuiUtils.Buttons.smallButton("Defaults");
+        GuiUtils.Buttons.makeRoundRect(defaults);
         defaults.addActionListener(e -> {
             plugin.setFillThreshold(-1);
             cursorThresholdChoice.setSelected(true);
@@ -225,7 +223,7 @@ public class FillManagerUI extends JDialog implements PathAndFillListener,
         manualThresholdApplyButton.setEnabled(manualThresholdChoice.isSelected());
         exploredThresholdApplyButton.setEnabled(exploredThresholdChoice.isSelected());
 
-        addSeparator(" Performance Impacting Options:", c);
+        addSeparator("Performance Impacting Options:", c);
 
         splitFillsCheckbox = new JCheckBox("One fill per path", plugin.getPrefs().getBoolean(SNTPrefs.SPLIT_FILLS_KEY, true));
         splitFillsCheckbox.setToolTipText( "When enabled, each path is filled independently, allowing unique\nlabels in exported images. " +
@@ -249,8 +247,7 @@ public class FillManagerUI extends JDialog implements PathAndFillListener,
         add(transparentCheckbox, c);
         ++c.gridy;
         c.insets.left = prevLeftMargin;
-        GuiUtils.addSeparator((JComponent) getContentPane(), " Stored Fill(s):", true, c);
-        ++c.gridy;
+        addSeparator("Stored Fill(s):", c);
 
         final JScrollPane scrollPane = new JScrollPane();
         scrollPane.getViewport().add(fillList);
@@ -258,7 +255,7 @@ public class FillManagerUI extends JDialog implements PathAndFillListener,
         listPanel.add(scrollPane, BorderLayout.CENTER);
         add(listPanel, c);
         ++c.gridy;
-        final JButton deleteFills = new JButton("Delete");
+        final JButton deleteFills = new JButton("Delete", IconFactory.buttonIcon(IconFactory.GLYPH.BROOM, null, 1f));
         deleteFills.addActionListener(e -> {
             if (noFillsError())
                 return;
@@ -273,27 +270,18 @@ public class FillManagerUI extends JDialog implements PathAndFillListener,
             plugin.updateTracingViewers(false);
 
         });
-        reloadFill = new JButton("Reload");
+        reloadFill = new JButton("Reload", IconFactory.buttonIcon(IconFactory.GLYPH.REDO, null, 1f));
         reloadFill.addActionListener(e -> {
             if (!noFillsError() && !noValidImgError()) reload("Reload");
         });
 
         assembleExportFillsMenu();
-        final JButton exportFills = new JButton("Export As...");
-        exportFills.addMouseListener(new MouseAdapter() {
-            @Override
-            public void mousePressed(final MouseEvent e) {
-                if (exportFills.isEnabled())
-                    exportFillsMenu.show(e.getComponent(), e.getX(), e.getY());
-            }
-        });
-
+        final JButton exportFills = GuiUtils.Buttons.OptionsButton("Export As...",
+                IconFactory.GLYPH.EXPORT,  null, 1f, exportFillsMenu);
         add(SNTUI.InternalUtils.buttonPanel(deleteFills, reloadFill, exportFills), c);
-        ++c.gridy;
 
         updateThresholdWidget(plugin.getFillThreshold());// update widgets before displaying dialog
         pack();
-        adjustListPlaceholder();
         changeState(State.READY);
         setLocationRelativeTo(ui);
         addWindowListener(new WindowAdapter() {
@@ -368,10 +356,7 @@ public class FillManagerUI extends JDialog implements PathAndFillListener,
             final Component c = super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
 
             final Fill fill = (Fill) value;
-            if (fill instanceof PrototypeFill) {
-                setIcon(null);
-                c.setEnabled(false);
-            } else if (isFillLoaded(fill)) {
+            if (isFillLoaded(fill)) {
                 if (loadedIcon == null) {
                     loadedIcon = IconFactory.listIcon(list, IconFactory.GLYPH.DOWNLOAD);
                 }
@@ -386,36 +371,14 @@ public class FillManagerUI extends JDialog implements PathAndFillListener,
         }
     }
 
-    private static class PrototypeFill extends Fill {
-        private static final PrototypeFill instance = new PrototypeFill();
-        @Override
-        public String toString() {
-            return "No fillings currently exist";
-        }
-    }
-
     private boolean isFillLoaded(Fill fill) {
         return pathAndFillManager.getLoadedFills().containsKey(fill);
     }
 
-    protected void adjustListPlaceholder() {
-        if (listModel.isEmpty()) {
-            listModel.addElement(PrototypeFill.instance);
-        } else {
-            listModel.removeElement(PrototypeFill.instance);
-        }
-    }
-
     private void addSeparator(final String label, final GridBagConstraints c) {
-        final JLabel jLabel = GuiUtils.leftAlignedLabel(label, FILLING_URI, true);
-        GuiUtils.addSeparator((JComponent) getContentPane(), jLabel, true, c);
+        SNTUI.InternalUtils.addSeparatorWithURL((JComponent) getContentPane(), label,
+                "https://imagej.net/plugins/snt/manual", true, c, false);
         ++c.gridy;
-    }
-
-    private JPanel leftAlignedPanel() {
-        final JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEADING));
-        panel.setBorder(BorderFactory.createEmptyBorder(0, MARGIN, 0, MARGIN));
-        return panel;
     }
 
     private JPopupMenu createListPopupMenu() {
@@ -425,7 +388,7 @@ public class FillManagerUI extends JDialog implements PathAndFillListener,
                 fillList.clearSelection();
             } else {
                 final int size = listModel.getSize();
-                if (size > 0 && !(listModel.get(0) instanceof PrototypeFill)) {
+                if (size > 0) {
                     fillList.setSelectionInterval(0, size - 1);
                 }
             }
@@ -538,7 +501,6 @@ public class FillManagerUI extends JDialog implements PathAndFillListener,
         SwingUtilities.invokeLater(() -> {
             listModel.removeAllElements();
             fillList.forEach(listModel::addElement);
-            adjustListPlaceholder();
         });
     }
 
@@ -715,7 +677,7 @@ public class FillManagerUI extends JDialog implements PathAndFillListener,
     }
 
     private boolean noFillsError() {
-        final boolean noFills = listModel.getSize() == 0 || listModel.get(0) instanceof PrototypeFill;
+        final boolean noFills = listModel.getSize() == 0;
         if (noFills) gUtils.error("There are no fills stored.");
         return noFills;
     }

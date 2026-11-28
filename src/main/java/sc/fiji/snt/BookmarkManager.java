@@ -600,7 +600,7 @@ public class BookmarkManager {
         });
         pMenu.add(mi);
 
-        GuiUtils.MenuItems.addSeparator(pMenu, "Adjust:");
+        GuiUtils.MenuItems.addSeparator(pMenu, "Adjust:", "https://imagej.net/plugins/snt/manual#bookmarks-table-menu");
         // Color tags submenu
         final JMenu tagMenu = GuiUtils.MenuItems.colorTagMenu(sntui, color -> {
             if (noBookmarksError()) return;
@@ -619,7 +619,7 @@ public class BookmarkManager {
         tagMenu.add(mi);
         pMenu.add(getSizeMenu());
 
-        GuiUtils.MenuItems.addSeparator(pMenu, "Combine:");
+        GuiUtils.MenuItems.addSeparator(pMenu, "Combine:", "https://imagej.net/plugins/snt/manual#bookmarks-table-menu");
         mi = new JMenuItem("Merge by Distance...", IconFactory.menuIcon(IconFactory.GLYPH.ARROWS_TO_CIRCLE));
         mi.setToolTipText("Merges nearby entries, replacing them with centroids");
         mi.addActionListener(e -> mergeBookmarks());
@@ -638,13 +638,13 @@ public class BookmarkManager {
             pMenu.add(mi);
         }
 
-        GuiUtils.MenuItems.addSeparator(pMenu, "Analyze:");
+        GuiUtils.MenuItems.addSeparator(pMenu, "Analyze:", "https://imagej.net/plugins/snt/manual#bookmarks-table-menu");
         mi = new JMenuItem("Nearest Neighbor Distribution...", IconFactory.menuIcon(IconFactory.GLYPH.CHART));
         mi.addActionListener(e -> showNNDistribution());
         pMenu.add(mi);
         pMenu.add(sortByDistanceMenu());
 
-        GuiUtils.MenuItems.addSeparator(pMenu, "Transfer:");
+        GuiUtils.MenuItems.addSeparator(pMenu, "Transfer:", "https://imagej.net/plugins/snt/manual#bookmarks-table-menu");
         mi = new JMenuItem("Send to Seed Manager...", IconFactory.menuIcon(IconFactory.GLYPH.SEEDLING));
         mi.setToolTipText("Converts the selected entries (all if none is selected) into seeds");
         mi.addActionListener(e -> sendToSeedManager());
@@ -656,7 +656,7 @@ public class BookmarkManager {
             pMenu.add(mi);
         }
 
-        GuiUtils.MenuItems.addSeparator(pMenu, "Table Controls:");
+        GuiUtils.MenuItems.addSeparator(pMenu, "Table Controls:", "https://imagej.net/plugins/snt/manual#bookmarks-table-menu");
 
         pMenu.add(GuiUtils.Tables.resetAndResizeColumnsMenuItem(
                 table, () -> recordComment("Bookmark Manager: resizeColumns()"),
@@ -1050,7 +1050,7 @@ public class BookmarkManager {
 
     private JPopupMenu importMenu() {
         final JPopupMenu menu = new JPopupMenu();
-        GuiUtils.MenuItems.addSeparator(menu, "Import:");
+        GuiUtils.MenuItems.addSeparator(menu, "Import:", "https://imagej.net/plugins/snt/manual#bookmarks-tab");
         JMenuItem jmi  = new JMenuItem("From CSV File...", IconFactory.menuIcon(IconFactory.GLYPH.TABLE));
         menu.add(jmi);
         jmi.addActionListener(e -> {
@@ -1202,7 +1202,7 @@ public class BookmarkManager {
 
     private JPopupMenu exportMenu() {
         final JPopupMenu menu = new JPopupMenu();
-        GuiUtils.MenuItems.addSeparator(menu, "Export:");
+        GuiUtils.MenuItems.addSeparator(menu, "Export:", "https://imagej.net/plugins/snt/manual#bookmarks-tab");
         JMenuItem jmi = new JMenuItem("To CSV File...", IconFactory.menuIcon(IconFactory.GLYPH.TABLE));
         menu.add(jmi);
         jmi.addActionListener(e -> saveToUserChosenFile(null));

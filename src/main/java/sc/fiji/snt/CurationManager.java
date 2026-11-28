@@ -315,7 +315,7 @@ public class CurationManager implements PlausibilityMonitor.WarningListener {
         });
         popup.add(explainItem);
 
-        GuiUtils.MenuItems.addSeparator(popup, "Dismiss:");
+        GuiUtils.MenuItems.addSeparator(popup, "Dismiss:", "https://imagej.net/plugins/snt/curation#issues-table");
         final JMenuItem deleteSelectedItem = new JMenuItem("Delete Selected", IconFactory.menuIcon(IconFactory.GLYPH.DELETE));
         deleteSelectedItem.addActionListener(e -> {
             final List<PlausibilityCheck.Warning> toDelete = tableModel.getSelectedWarnings(warningsTable, false);
@@ -355,7 +355,7 @@ public class CurationManager implements PlausibilityMonitor.WarningListener {
         });
         popup.add(clearItem);
 
-        GuiUtils.MenuItems.addSeparator(popup, "Table Controls:");
+        GuiUtils.MenuItems.addSeparator(popup, "Table Controls:", "https://imagej.net/plugins/snt/curation#issues-table");
         return popup;
     }
 
@@ -1175,15 +1175,15 @@ public class CurationManager implements PlausibilityMonitor.WarningListener {
         // Section 1: Utilities and Calibration
         // 1.1. Calibration button
         calibrationMenu = new JPopupMenu();
-        GuiUtils.MenuItems.addSeparator(calibrationMenu, "Auto-tuning:");
+        GuiUtils.MenuItems.addSeparator(calibrationMenu, "Auto-tuning:", "https://imagej.net/plugins/snt/curation#calibrating-thresholds-from-traced-cells");
         final JMenuItem calibrateItem = new JMenuItem("Calibrate Thresholds from Traced Cells...");
         calibrateItem.setIcon(IconFactory.menuIcon(IconFactory.GLYPH.CALCULATOR));
         calibrateItem.setToolTipText("Infer parameter thresholds from the statistics of existing reconstructions");
         calibrateItem.addActionListener(e -> runCalibration());
         calibrationMenu.add(calibrateItem);
-        GuiUtils.MenuItems.addSeparator(calibrationMenu, "Built-in Presets:");
+        GuiUtils.MenuItems.addSeparator(calibrationMenu, "Built-in Presets:", "https://imagej.net/plugins/snt/curation#built-in-presets");
         populateBuiltInPresetEntries();
-        GuiUtils.MenuItems.addSeparator(calibrationMenu, "User Presets:");
+        GuiUtils.MenuItems.addSeparator(calibrationMenu, "User Presets:", "https://imagej.net/plugins/snt/curation#user-presets");
         populateUserPresetEntries();
         final JMenuItem saveItem = new JMenuItem("Create From Current Parameters...");
         saveItem.setIcon(IconFactory.menuIcon(IconFactory.GLYPH.PLUS));
@@ -1290,7 +1290,7 @@ public class CurationManager implements PlausibilityMonitor.WarningListener {
 
     private JPopupMenu getFilterVisibilityMenu() {
         final JPopupMenu filterMenu = new JPopupMenu();
-        GuiUtils.MenuItems.addSeparator(filterMenu, "Show:");
+        GuiUtils.MenuItems.addSeparator(filterMenu, "Show:", "https://imagej.net/plugins/snt/curation#filter--sort");
         for (final PlausibilityCheck.Severity sev : PlausibilityCheck.Severity.values()) {
             final Color sevColor = severityColor(sev);
             final String sevLabel = severityLabel(sev);
@@ -1309,7 +1309,7 @@ public class CurationManager implements PlausibilityMonitor.WarningListener {
 
         // Sort options. The TableRowSorter preserves sort keys across fireTableDataChanged, so toggling
         // this once keeps the table sorted by impact through subsequent scans and filter changes
-        GuiUtils.MenuItems.addSeparator(filterMenu, "Sort:");
+        GuiUtils.MenuItems.addSeparator(filterMenu, "Sort:", "https://imagej.net/plugins/snt/curation#filter--sort");
         final JCheckBoxMenuItem sortByImpact = new JCheckBoxMenuItem("Sort by Descending Impact",
                 IconFactory.menuIcon(IconFactory.GLYPH.SCALE_BALANCED));
         sortByImpact.setToolTipText("<html>When enabled, the warnings table is sorted by " +
@@ -1333,11 +1333,11 @@ public class CurationManager implements PlausibilityMonitor.WarningListener {
 
     private JPopupMenu getToolsMenu() {
         final JPopupMenu popup = new JPopupMenu();
-        GuiUtils.MenuItems.addSeparator(popup, "Navigation:");
+        GuiUtils.MenuItems.addSeparator(popup, "Navigation:", "https://imagej.net/plugins/snt/curation#utilities-menu");
         final JMenu zMenu = visitingZoom.zoomControls("Visiting Zoom Level", "issues");
         zMenu.setEnabled(sntui != null && !sntui.plugin.isStreamMode());
         popup.add(zMenu);
-        GuiUtils.MenuItems.addSeparator(popup, "Color Coding:");
+        GuiUtils.MenuItems.addSeparator(popup, "Color Coding:", "https://imagej.net/plugins/snt/curation#utilities-menu");
         final JMenuItem colorMenuItem = new JMenuItem("Color Affected Paths by Issue Severity");
         colorMenuItem.setIcon(IconFactory.menuIcon(IconFactory.GLYPH.COLOR2));
         popup.add(colorMenuItem);
@@ -1369,7 +1369,7 @@ public class CurationManager implements PlausibilityMonitor.WarningListener {
         clearHeatmapItem.addActionListener(e -> clearIssueHeatmap());
         popup.add(clearHeatmapItem);
 
-        GuiUtils.MenuItems.addSeparator(popup, "Summaries & Reports:");
+        GuiUtils.MenuItems.addSeparator(popup, "Summaries & Reports:", "https://imagej.net/plugins/snt/curation#utilities-menu");
         final JMenuItem donutItem = new JMenuItem("Frequency Chart", IconFactory.menuIcon(IconFactory.GLYPH.CHART_PIE));
         donutItem.setToolTipText("Summarizes current issues (severity x impact) in a donut chart");
         donutItem.addActionListener(e -> summarizeIssuesAsDonutChart());
@@ -1379,7 +1379,7 @@ public class CurationManager implements PlausibilityMonitor.WarningListener {
         popup.add(donutItem);
         popup.add(matrixItem);
 
-        GuiUtils.MenuItems.addSeparator(popup, "Seed Reviews:");
+        GuiUtils.MenuItems.addSeparator(popup, "Seed Reviews:", "https://imagej.net/plugins/snt/curation#seed-review");
         // Review-tag actions: mark the affected paths of the selected warning(s) as + / - training examples
         final JMenu reviewMenu = new JMenu("Mark Affected Path(s) As");
         reviewMenu.setIcon(IconFactory.menuIcon(IconFactory.GLYPH.SEEDLING));

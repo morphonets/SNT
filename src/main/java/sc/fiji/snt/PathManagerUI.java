@@ -607,7 +607,7 @@ public class PathManagerUI extends JDialog implements PathAndFillListener,
         menu.setIcon(IconFactory.menuIcon('\ue29c', true));
 
         // Detection (automated)
-        GuiUtils.MenuItems.addSeparator(menu, "Automated Detectors:");
+        GuiUtils.MenuItems.addSeparator(menu, "Automated Detectors:", "https://imagej.net/plugins/snt/spines-varicosities#label-proximity");
         JMenuItem jmi = new JMenuItem(MultiPathActionListener.DETECT_LABEL_PROXIMITY_CMD);
         jmi.setToolTipText("Detects contact points between paths and labeled surfaces from a segmentation image");
         jmi.addActionListener(multiPathListener);
@@ -625,7 +625,7 @@ public class PathManagerUI extends JDialog implements PathAndFillListener,
         menu.add(jmi);
 
         // Post-annotation analysis (requires markers already assigned)
-        GuiUtils.MenuItems.addSeparator(menu, "Post-Annotation:");
+        GuiUtils.MenuItems.addSeparator(menu, "Post-Annotation:", "https://imagej.net/plugins/snt/spines-varicosities#compute-densities-from-annotations");
         jmi = new JMenuItem(MultiPathActionListener.DENSITIES_EXTRACT_CMD);
         jmi.setToolTipText(tooltip);
         jmi.addActionListener(multiPathListener);
@@ -640,7 +640,7 @@ public class PathManagerUI extends JDialog implements PathAndFillListener,
         jmi.addActionListener(multiPathListener);
         ScriptRecorder.setRecordingCall(jmi, "snt.getUI().getPathManager().runCommand(\"Density Profiles...\")");
         menu.add(jmi);
-        GuiUtils.MenuItems.addSeparator(menu, "External Tools:");
+        GuiUtils.MenuItems.addSeparator(menu, "External Tools:", "https://imagej.net/plugins/spot-spine");
         jmi = new JMenuItem("Start Spot Spine...");
         if (plugin.isStreamMode()) jmi.setIcon(IconFactory.menuIcon(IconFactory.GLYPH.CROP));
         jmi.addActionListener(e -> plugin.getContext().getService(CommandService.class).run(SpotSpineLoaderCmd.class, true, new HashMap<>()));
@@ -675,7 +675,7 @@ public class PathManagerUI extends JDialog implements PathAndFillListener,
         menu.add(jmi);
 
         // Commands that require paths to be matched across time
-        GuiUtils.MenuItems.addSeparator(menu, "Neurite-based Analysis:");
+        GuiUtils.MenuItems.addSeparator(menu, "Neurite-based Analysis:", "https://imagej.net/plugins/snt/analysis#growth-analysis");
         jmi = new JMenuItem(MultiPathActionListener.MATCH_PATHS_ACROSS_TIME_CMD, IconFactory.menuIcon('\ue4af', true));
         jmi.setToolTipText(tooltip);
         jmi.addActionListener(multiPathListener);

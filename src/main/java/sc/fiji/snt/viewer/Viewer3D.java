@@ -5231,25 +5231,25 @@ public class Viewer3D {
 
         private JPopupMenu sceneMenu() {
             final JPopupMenu sceneMenu = new JPopupMenu();
-            GuiUtils.MenuItems.addSeparator(sceneMenu, "View");
+            GuiUtils.MenuItems.addSeparator(sceneMenu, "View", "https://imagej.net/plugins/snt/reconstruction-viewer#fit-to-visible-objects");
             sceneMenu.add(menuItem(new Action(Action.FIT, KeyEvent.VK_F, false, false), GLYPH.EXPAND));
             sceneMenu.add(zoomToSelectionMenuItem());
             sceneMenu.add(menuItem(new Action(Action.RESIZE), GLYPH.RESIZE));
             sceneMenu.add(menuItem(new Action(Action.ENTER_FULL_SCREEN, KeyEvent.VK_F, false, true), GLYPH.EXPAND_ARROWS2));
 
-            GuiUtils.MenuItems.addSeparator(sceneMenu, "Appearance");
+            GuiUtils.MenuItems.addSeparator(sceneMenu, "Appearance", "https://imagej.net/plugins/snt/reconstruction-viewer#aspect-ratioscaling-");
             sceneMenu.add(squarifyMenu()); // Aspect-ratio controls
             sceneMenu.add(axesMenu());
             sceneMenu.add(scaleBarMenu());
             sceneMenu.add(menuItem(new Action(Action.TOGGLE_DARK_MODE, KeyEvent.VK_D, false, false), GLYPH.SUN));
 
-            GuiUtils.MenuItems.addSeparator(sceneMenu, "Scene");
+            GuiUtils.MenuItems.addSeparator(sceneMenu, "Scene", "https://imagej.net/plugins/snt/reconstruction-viewer#reset-view");
             sceneMenu.add(menuItem(new Action(Action.RESET_VIEW, KeyEvent.VK_R, false, false), GLYPH.BROOM));
             sceneMenu.add(menuItem(new Action(Action.RELOAD, KeyEvent.VK_R, false, true), GLYPH.REDO));
             sceneMenu.add(menuItem(new Action(Action.REBUILD, KeyEvent.VK_R, true, true), GLYPH.RECYCLE));
             sceneMenu.add(menuItem("Wipe Scene...", GLYPH.DANGER, e -> wipeWithPrompt()));
 
-            GuiUtils.MenuItems.addSeparator(sceneMenu, "Utilities");
+            GuiUtils.MenuItems.addSeparator(sceneMenu, "Utilities", "https://imagej.net/plugins/snt/reconstruction-viewer#duplicate-scene");
             final JMenuItem sup = menuItem("Duplicate Scene", GLYPH.COPY, e -> {
                 class DupWorker extends SwingWorker<Viewer3D, Object> {
                     @Override
@@ -5897,14 +5897,14 @@ public class Viewer3D {
 
         private JPopupMenu measureMenu() {
             final JPopupMenu measureMenu = new JPopupMenu();
-            GuiUtils.MenuItems.addSeparator(measureMenu, "Tabular Results");
+            GuiUtils.MenuItems.addSeparator(measureMenu, "Tabular Results", "https://imagej.net/plugins/snt/reconstruction-viewer#tabular-results");
             JMenuItem mi = GuiUtils.MenuItems.measureOptions();
             mi.addActionListener(e -> runMeasureOptionsAction());
             measureMenu.add(mi);
             mi = GuiUtils.MenuItems.measureQuick();
             mi.addActionListener(e -> runMeasureQuickAction());
             measureMenu.add(mi);
-            GuiUtils.MenuItems.addSeparator(measureMenu, "Distribution Analyses");
+            GuiUtils.MenuItems.addSeparator(measureMenu, "Distribution Analyses", "https://imagej.net/plugins/snt/reconstruction-viewer#distribution-analyses");
             final JMenuItem branchProps = menuItem("Branch Properties...", GLYPH.CHART,
                     e -> runBranchPropertiesAnalysisAction());
             branchProps.setToolTipText("Computes distributions of metrics from all the branches of selected trees");
@@ -5913,7 +5913,7 @@ public class Viewer3D {
                     e -> runCellPropertiesAnalysisAction());
             cellProps.setToolTipText("Computes distributions of metrics from individual cells");
             measureMenu.add(cellProps);
-            GuiUtils.MenuItems.addSeparator(measureMenu, "Specialized Analyses");
+            GuiUtils.MenuItems.addSeparator(measureMenu, "Specialized Analyses", "https://imagej.net/plugins/snt/reconstruction-viewer#convex-hull");
             final JMenuItem convexHullMenuItem = GuiUtils.MenuItems.convexHull();
             convexHullMenuItem.addActionListener(e -> runConvexHullAction());
             measureMenu.add(convexHullMenuItem);
@@ -5933,14 +5933,14 @@ public class Viewer3D {
             mi = GuiUtils.MenuItems.strahlerAnalysis();
             mi.addActionListener(e -> runStrahlerAnalysisAction());
             measureMenu.add(mi);
-            GuiUtils.MenuItems.addSeparator(measureMenu, "Atlas-based Analyses");
+            GuiUtils.MenuItems.addSeparator(measureMenu, "Atlas-based Analyses", "https://imagej.net/plugins/snt/reconstruction-viewer#annotation-graph");
             mi = GuiUtils.MenuItems.createAnnotationGraph();
             mi.addActionListener(e -> runAnnotationGraphAction());
             measureMenu.add(mi);
             mi = GuiUtils.MenuItems.brainAreaAnalysis();
             mi.addActionListener(e -> runBrainAreaAnalysisAction());
             measureMenu.add(mi);
-            GuiUtils.MenuItems.addSeparator(measureMenu, "Data Export");
+            GuiUtils.MenuItems.addSeparator(measureMenu, "Data Export", "https://imagej.net/plugins/snt/reconstruction-viewer#data-export");
             mi = GuiUtils.MenuItems.saveTablesAndPlots(GLYPH.SAVE);
             mi.addActionListener(e -> runCmd(SaveMeasurementsCmd.class, null, CmdWorker.DO_NOTHING, false, true));
             measureMenu.add(mi);
@@ -6064,7 +6064,7 @@ public class Viewer3D {
         }
 
         private void addCustomizeMeshCommands(final JPopupMenu menu) {
-            GuiUtils.MenuItems.addSeparator(menu, "Customize");
+            GuiUtils.MenuItems.addSeparator(menu, "Customize", "https://imagej.net/plugins/snt/reconstruction-viewer#customize-meshes");
             menu.add(menuItem("All Parameters...", GLYPH.SLIDERS, e -> customizeSelectedMeshesAllParametersAction()));
             menu.add(menuItem("Color...", GLYPH.COLOR, e -> customizeSelectedMeshesColorAction()));
             menu.add(meshTransparencyItem());
@@ -6264,7 +6264,7 @@ public class Viewer3D {
 
         private JPopupMenu utilsMenu() {
             final JPopupMenu utilsMenu = new JPopupMenu();
-            GuiUtils.MenuItems.addSeparator(utilsMenu, "Tools");
+            GuiUtils.MenuItems.addSeparator(utilsMenu, "Tools", "https://imagej.net/plugins/snt/reconstruction-viewer#annotation-label");
             utilsMenu.add(menuItem("Annotation Label...", GLYPH.PEN,
                     e -> runCmd(AddTextAnnotationCmd.class, null, CmdWorker.DO_NOTHING, true, false)));
             utilsMenu.add(legendMenu());
@@ -6280,13 +6280,13 @@ public class Viewer3D {
                 });
                 utilsMenu.add(jmi);
             }
-            GuiUtils.MenuItems.addSeparator(utilsMenu, "Capture");
+            GuiUtils.MenuItems.addSeparator(utilsMenu, "Capture", "https://imagej.net/plugins/snt/reconstruction-viewer#record-animation");
             utilsMenu.add(recordAnimationMenuItem());
             utilsMenu.add(menuItem(new Action(Action.SNAPSHOT_SHOW, KeyEvent.VK_UNDEFINED, false, false), GLYPH.CAMERA));
             utilsMenu.add(menuItem(new Action(Action.SNAPSHOT_DISK, KeyEvent.VK_S, false, false), GLYPH.CAMERA));
             utilsMenu.add(menuItem("Show Snapshot Directory", GLYPH.OPEN_FOLDER,
                     e -> mgrGuiUtils.showDirectory(prefs.getSnapshotDir())));
-            GuiUtils.MenuItems.addSeparator(utilsMenu, "Resources");
+            GuiUtils.MenuItems.addSeparator(utilsMenu, "Resources", "https://imagej.net/plugins/snt/reconstruction-viewer#resources");
             new Action(Action.SCENE_SHORTCUTS_NOTIFICATION, KeyEvent.VK_H, false, false); // register alternative shortcut
             utilsMenu.add(menuItem(new Action(Action.SCENE_SHORTCUTS_LIST, KeyEvent.VK_F1, false, false), GLYPH.KEYBOARD));
             final JMenu helpMenu = GuiUtils.MenuItems.helpMenu(cmdFinder);
@@ -6328,10 +6328,10 @@ public class Viewer3D {
 
         private JPopupMenu scriptingMenu() {
             final JPopupMenu scriptMenu = new JPopupMenu();
-            GuiUtils.MenuItems.addSeparator(scriptMenu, "New Script");
+            GuiUtils.MenuItems.addSeparator(scriptMenu, "New Script", "https://imagej.net/plugins/snt/reconstruction-viewer#scripting");
             scriptMenu.add(menuItem(new Action(Action.RECORDER, KeyEvent.VK_OPEN_BRACKET, false, false), GLYPH.CODE));
             scriptMenu.add(menuItem(new Action(Action.LOG_TO_RECORDER, KeyEvent.VK_L, false, false), GLYPH.STREAM));
-            GuiUtils.MenuItems.addSeparator(scriptMenu, "Resources");
+            GuiUtils.MenuItems.addSeparator(scriptMenu, "Resources", "https://imagej.net/plugins/snt/reconstruction-viewer#scripting");
             scriptMenu.add(GuiUtils.MenuItems.devResourceJavaAPI());
             scriptMenu.add(GuiUtils.MenuItems.devResourcePythonAPI());
             scriptMenu.add(GuiUtils.MenuItems.devResourceMain());
@@ -6340,23 +6340,23 @@ public class Viewer3D {
 
         private JPopupMenu prefsMenu() {
             final JPopupMenu prefsMenu = new JPopupMenu();
-            GuiUtils.MenuItems.addSeparator(prefsMenu, "Layout");
+            GuiUtils.MenuItems.addSeparator(prefsMenu, "Layout", "https://imagej.net/plugins/snt/reconstruction-viewer#layout");
             prefsMenu.add(menuItem(new Action(Action.TOGGLE_CONTROL_PANEL, KeyEvent.VK_C, false, true), GLYPH.TABLE_COLUMNS));
-            GuiUtils.MenuItems.addSeparator(prefsMenu, "Controls");
+            GuiUtils.MenuItems.addSeparator(prefsMenu, "Controls", "https://imagej.net/plugins/snt/reconstruction-viewer#controls");
             prefsMenu.add(panMenu());
             prefsMenu.add(zoomMenu());
             prefsMenu.add(rotationMenu());
             prefsMenu.add(animationModeMenu());
 
-            GuiUtils.MenuItems.addSeparator(prefsMenu, "Neurite Rendering");
+            GuiUtils.MenuItems.addSeparator(prefsMenu, "Neurite Rendering", "https://imagej.net/plugins/snt/reconstruction-viewer#neurite-rendering");
             prefsMenu.add(neuriteRenderingMenu());
             prefsMenu.add(smoothingMenu());
             prefsMenu.add(depthFogMenu());
 
-            GuiUtils.MenuItems.addSeparator(prefsMenu, "Mesh Rendering");
+            GuiUtils.MenuItems.addSeparator(prefsMenu, "Mesh Rendering", "https://imagej.net/plugins/snt/reconstruction-viewer#mesh-rendering");
             prefsMenu.add(meshRenderingMenu());
 
-            GuiUtils.MenuItems.addSeparator(prefsMenu, "Advanced");
+            GuiUtils.MenuItems.addSeparator(prefsMenu, "Advanced", "https://imagej.net/plugins/snt/reconstruction-viewer#advanced");
             prefsMenu.add(getDebugCheckBox());
             if (ENGINE == Engine.JOGL) {
                 final JMenuItem jcbmi2 = new JCheckBoxMenuItem("Enable Hardware Acceleration",
@@ -6681,7 +6681,7 @@ public class Viewer3D {
 
         private JPopupMenu treesMenu() {
             final JPopupMenu tracesMenu = new JPopupMenu();
-            GuiUtils.MenuItems.addSeparator(tracesMenu, "Add");
+            GuiUtils.MenuItems.addSeparator(tracesMenu, "Add", "https://imagej.net/plugins/snt/reconstruction-viewer#load-file");
             final JMenuItem loadFile = menuItem("Load File...", GLYPH.IMPORT, e -> {
                 final Map<String, Object> inputs = new HashMap<>();
                 inputs.put("importDir", false);
@@ -6698,10 +6698,10 @@ public class Viewer3D {
                     e -> runImportCmd(GroupAnalyzerCmd.class, null)));
             tracesMenu.add(remoteDatabaseMenu());
 
-            GuiUtils.MenuItems.addSeparator(tracesMenu, "Style");
+            GuiUtils.MenuItems.addSeparator(tracesMenu, "Style", "https://imagej.net/plugins/snt/reconstruction-viewer#all-parameters");
             addCustomizeTreeCommands(tracesMenu);
 
-            GuiUtils.MenuItems.addSeparator(tracesMenu, "Utilities");
+            GuiUtils.MenuItems.addSeparator(tracesMenu, "Utilities", "https://imagej.net/plugins/snt/reconstruction-viewer#translate");
             tracesMenu.add(menuItem("Translate...", GLYPH.MOVE, e -> translateSelectedTreesAction()));
             final JMenuItem alignView = menuItem("Align View to Tree", GLYPH.RULER_VERTICAL, e -> makeSelectedTreeUprightAction());
             alignView.setToolTipText("<HTML>Rotates the scene around its vertical axis so that the main axis of the<br>"
@@ -6709,7 +6709,7 @@ public class Viewer3D {
                     + "Requires a single reconstruction and an unlocked view.");
             tracesMenu.add(alignView);
 
-            GuiUtils.MenuItems.addSeparator(tracesMenu, "Remove");
+            GuiUtils.MenuItems.addSeparator(tracesMenu, "Remove", "https://imagej.net/plugins/snt/reconstruction-viewer#remove-neuronal-arbors");
             tracesMenu.add(menuItem("Remove Selected...", GLYPH.DELETE, e -> {
                 final List<String> keys = getSelectedTreeLabels();
                 if (keys == null || keys.isEmpty()) {
@@ -6901,10 +6901,10 @@ public class Viewer3D {
 
         private JPopupMenu meshMenu() {
             final JPopupMenu meshMenu = new JPopupMenu();
-            GuiUtils.MenuItems.addSeparator(meshMenu, "Add");
+            GuiUtils.MenuItems.addSeparator(meshMenu, "Add", "https://imagej.net/plugins/snt/reconstruction-viewer#load-obj-files");
             meshMenu.add(menuItem("Load OBJ File(s)...", GLYPH.IMPORT, e -> loadMeshFilesAction()));
             addCustomizeMeshCommands(meshMenu);
-            GuiUtils.MenuItems.addSeparator(meshMenu, "Remove");
+            GuiUtils.MenuItems.addSeparator(meshMenu, "Remove", "https://imagej.net/plugins/snt/reconstruction-viewer#remove-3d-meshes");
             meshMenu.add(menuItem("Remove Selected...", GLYPH.DELETE, e -> removeSelectedMeshesAction()));
             meshMenu.add(menuItem("Remove All...", GLYPH.TRASH, e -> removeAllMeshesAction()));
             return meshMenu;
@@ -7122,7 +7122,7 @@ public class Viewer3D {
 
         private JPopupMenu annotationsMenu() {
             final JPopupMenu annotMenu = new JPopupMenu();
-            GuiUtils.MenuItems.addSeparator(annotMenu, "Add");
+            GuiUtils.MenuItems.addSeparator(annotMenu, "Add", "https://imagej.net/plugins/snt/reconstruction-viewer#add-annotations");
             final JMenu treeBased = new JMenu("Tree-based");
             treeBased.setIcon(IconFactory.menuIcon(GLYPH.TREE));
             final JMenuItem cellPlane = menuItem("Tree Cross-section Plane...", GLYPH.SCISSORS,
@@ -7152,14 +7152,14 @@ public class Viewer3D {
             primitives.add(menuItem("Sphere...", GLYPH.GLOBE, e -> addPrimitiveSphereAnnotationAction()));
             primitives.add(menuItem("Vector...", GLYPH.ARROWS_LR, e -> addPrimitiveVectorAnnotationAction()));
             primitives.add(menuItem("Plane/Parallelepiped...", GLYPH.SQUARE, e -> addPrimitivePlaneAnnotationAction()));
-            GuiUtils.MenuItems.addSeparator(annotMenu, "Customize");
+            GuiUtils.MenuItems.addSeparator(annotMenu, "Customize", "https://imagej.net/plugins/snt/reconstruction-viewer#customize-annotations");
             annotMenu.add(menuItem("Rename...", GLYPH.PEN, e -> renameSelectedAnnotationAction()));
             annotMenu.add(menuItem("Color...", GLYPH.COLOR, e -> setSelectedAnnotationsColorAction()));
             annotMenu.add(menuItem("Color Gradient...", GLYPH.COLOR2, e -> applySelectedAnnotationsGradientAction()));
             annotMenu.add(annotationTransparencyItem());
             annotMenu.add(menuItem("Size...", GLYPH.RESIZE, e -> setSelectedAnnotationsSizeAction()));
             annotMenu.add(menuItem("Surface Rendering...", GLYPH.CUBES, e -> adjustSelectedAnnotationSurfaceRenderingAction()));
-            GuiUtils.MenuItems.addSeparator(annotMenu, "Remove");
+            GuiUtils.MenuItems.addSeparator(annotMenu, "Remove", "https://imagej.net/plugins/snt/reconstruction-viewer#remove-annotations");
             annotMenu.add(menuItem("Remove Selected...", GLYPH.DELETE, e -> removeSelectedAnnotationsAction()));
             annotMenu.add(menuItem("Remove All...", GLYPH.TRASH, e -> {
                 if (mgrGuiUtils.getConfirmation("Remove all annotations from scene?", "Remove All Annotations?"))
@@ -7170,7 +7170,7 @@ public class Viewer3D {
 
         private JPopupMenu refBrainsMenu() {
             final JPopupMenu refMenu = new JPopupMenu("Reference Brains");
-            GuiUtils.MenuItems.addSeparator(refMenu, "Mouse");
+            GuiUtils.MenuItems.addSeparator(refMenu, "Mouse", "https://imagej.net/plugins/snt/reconstruction-viewer#reference-brains");
             JMenuItem mi = new JMenuItem("Allen CCF Navigator", IconFactory
                     .menuIcon(GLYPH.NAVIGATE));
             mi.addActionListener(e -> {
@@ -7206,10 +7206,10 @@ public class Viewer3D {
             });
             refMenu.add(mi);
 
-            GuiUtils.MenuItems.addSeparator(refMenu, "Zebrafish");
+            GuiUtils.MenuItems.addSeparator(refMenu, "Zebrafish", "https://imagej.net/plugins/snt/reconstruction-viewer#reference-brains");
             refMenu.add(menuItem("Max Planck ZBA", GLYPH.ARCHIVE, e -> loadRefBrainAction(true, MESH_LABEL_ZEBRAFISH)));
 
-            GuiUtils.MenuItems.addSeparator(refMenu, "Drosophila");
+            GuiUtils.MenuItems.addSeparator(refMenu, "Drosophila", "https://imagej.net/plugins/snt/reconstruction-viewer#reference-brains");
             refMenu.add(menuItem("Adult Brain: FlyCircuit", GLYPH.ARCHIVE, e -> loadRefBrainAction(true, MESH_LABEL_FCWB)));
             final JMenuItem jfrc2018 = menuItem("Adult Brain: JRC 2018 (Unisex)", GLYPH.ARCHIVE,
                     e -> loadRefBrainAction(true, MESH_LABEL_JFRC2018));
