@@ -253,7 +253,7 @@ public class AutoTraceConfigDialog extends JDialog {
     }
 
     /**
-     * Sets the callback invoked when "Apply & Close" is clicked. The callback
+     * Sets the callback invoked when "Apply &amp; Close" is clicked. The callback
      * receives the same {@link AutoTraceConfig}: the caller should inspect
      * {@link #isSelected(String)} to decide which fields to apply.
      *
