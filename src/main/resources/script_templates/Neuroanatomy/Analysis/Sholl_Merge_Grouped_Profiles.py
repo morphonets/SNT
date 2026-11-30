@@ -1,5 +1,5 @@
-# @String(visibility="MESSAGE",value="<html>This script merges Sholl profiles from multiple files into a single table and plot,<br>obtaining Mean&plusmn;StdDev profiles for groups of cells. It assumes that files share<br>the same structure and the same (case-sensitive) column headings.<br>&nbsp;") MSG
-# @File(label="Input directory", style="directory", description="The directory containing the files with the tabular profiles to be parsed") dir
+# @String(visibility="MESSAGE",value="<html>This script merges Sholl profiles from multiple files into a single table and plot,<br>obtaining Mean&plusmn;StdDev profiles for groups of cells. It assumes that files share<br>the same structure and the same (case-sensitive) column headings.<br>Leave <i>Input directory</i> empty for a demo.<br>&nbsp;") MSG
+# @File(label="Input directory", style="directory", required=false, description="<html>The directory containing the files with the tabular profiles to be parsed.<br>Leave empty for a demo.") dir
 # @String(label="Filename contains", value="", description="<html>Only files containing this string will be considered.<br>Leave blank to consider all files. Glob patterns accepted.") pattern
 # @String(label="File extension", choices={".csv",".txt",".xls",".ods", "any extension"}, description="<html>The extension of the files to be parsed.") extension
 # @String(label="'Radius' column", value="radii", description="<html>The header of the column containing the distances of the profiles <b>(case-sensitive)</b>") xcolumn_header
@@ -18,10 +18,10 @@
 # @LogService lservice
 
 
-import csv, glob, math, os
+import csv, glob, math, os, tempfile
 from collections import OrderedDict
 from sc.fiji.snt.analysis import SNTTable
-from sc.fiji.snt.analysis.sholl import Profile
+from sc.fiji.snt.analysis.sholl import Profile, ShollUtils
 from sc.fiji.snt.analysis.sholl.gui import ShollPlot
 from sc.fiji.snt.analysis.sholl.math import LinearProfileStats
 
@@ -68,15 +68,39 @@ def addfit(plot, lstats):
     lstats.findBestFit(2, 50, 0.2, -1)
     if lstats.validFit():
         rsqred = lstats.getRSquaredOfFit(True)
-        poly = lstats.getPolynomialAsString()
+        poly = lstats.getPolynomialAsString(False)
         label = u'%s fit (R\u00B2=%.2f)' % (poly, rsqred)
         plot.setColor("red")
-        plot.addPoints(lstats.getXvalues(), lstats.getFitYvalues(), label)
+        plot.addPoints(lstats.getXValues(), lstats.getFitYValues(), label)
+
+def setup_demo():
+    """ Saves demo profiles as CSV files in a temporary directory and overrides
+        the script settings accordingly. Returns the directory path """
+    tmp_dir = tempfile.mkdtemp(prefix="sholl_demo_")
+    for idx, profile in enumerate(ShollUtils.demoProfiles()):
+        name = profile.identifier() or "cell%d" % (idx + 1)
+        with open(os.path.join(tmp_dir, name + ".csv"), "w") as outf:
+            outf.write("radii,counts\n")
+            for r, c in zip(profile.radiiAsArray(), profile.countsAsArray()):
+                outf.write("%s,%s\n" % (r, c))
+    return tmp_dir
 
 def main():
 
     global dir, eradius, extension, fit_avg, impose_eradius, impose_sradius
     global impose_step_size, pattern, sradius, step_size, xcolumn_header, ycolumn_header
+    demo_mode = not dir or not str(dir).strip() # None or empty path
+
+    if demo_mode:
+        dir = setup_demo()
+        pattern, extension = "", ".csv"
+        xcolumn_header, ycolumn_header = "radii", "counts"
+        impose_sradius = impose_eradius = False
+        impose_step_size, step_size = True, 10
+        fit_avg = True
+    elif not dir:
+        error("No input directory specified. Select one, or enable demo mode.")
+        return
 
     ext = "" if "any" in extension else extension
     glob_pattern = "*%s*%s" % (pattern, ext)
@@ -109,9 +133,8 @@ def main():
                 has_header = csv.Sniffer().has_header(sample)
                 inf.seek(0)
                 incsv = csv.reader(inf, dialect)
-            except csv.Error, reason:  #Jython 3: except csv.Error as reason:
+            except csv.Error as reason:
                 log("Skipping... %s" % reason, "error")
-                first_valid_idx += 1
                 continue
 
             if not has_header:
