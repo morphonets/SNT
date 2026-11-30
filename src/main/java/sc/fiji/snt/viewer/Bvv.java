@@ -43,7 +43,7 @@ import net.imglib2.RealPoint;
 import net.imglib2.RealRandomAccessible;
 import net.imglib2.img.array.ArrayImgFactory;
 import net.imglib2.img.display.imagej.ImageJFunctions;
-import net.imglib2.interpolation.randomaccess.NLinearInterpolatorFactory;
+import net.imglib2.interpolation.randomaccess.ClampingNLinearInterpolatorFactory;
 import net.imglib2.loops.LoopBuilder;
 import net.imglib2.realtransform.AffineTransform3D;
 import net.imglib2.realtransform.RealViews;
@@ -83,6 +83,18 @@ public class Bvv extends AbstractBigViewer {
      * containing the structure actually being clicked
      */
     private static final double PEAK_SIGNIFICANCE = 0.2;
+    /**
+     * Soft time budget for a whole click pick. Once spent, no further pass (or level) is started, but a window scan
+     * in progress is completed: after the first cold tile read the rest of a window is cheap, and a truncated scan
+     * returns a misleading peak
+     */
+    private static final long PICK_BUDGET_NANOS = 100_000_000L;
+    /** Hard cap for a pick: only a stalled read should hit it, in which case a scan is cut mid-window */
+    private static final long PICK_HARD_CAP_NANOS = 500_000_000L;
+    /** Minimum time left for the whole-ray pass, even if earlier passes used up the budget (its coarse scan is cheap) */
+    private static final long PICK_FULL_RAY_GRACE_NANOS = 50_000_000L;
+    /** Levels skipped per step when refining a coarse peak towards the rendering level */
+    private static final int REFINE_LEVEL_STEP = 2;
 
     /**
      * Returns the most recently created {@link Bvv} instance, or {@code null}
@@ -1367,19 +1379,25 @@ public class Bvv extends AbstractBigViewer {
      */
     private double[] searchPeakWithFallbacks(final java.util.Collection<bdv.viewer.SourceAndConverter<?>> toSample,
                                              final int tp, final double focalT, final double[][] ray,
-                                             final VolumeViewerPanel vp, final double near, final double far) {
+                                             final VolumeViewerPanel vp, final double near, final double far,
+                                             final long budgetNanos) {
         // Tight radius first (keeps the result tethered to the clicked point, see  BvvUtils#RAY_SEARCH_RADIUS_VOXELS);
         // only widen if that finds nothing significant, so a click that's merely a few voxels off a thin/dim structure
         // doesn't silently come back empty. "Significant" (see PEAK_SIGNIFICANCE) matters as much as "found": a window
         // can contain some nonzero sample (background/noise, a few % of the display range) without containing the
         // actually-visible structure the user clicked on, which may sit outside the window entirely
-        double[] result = searchPeakAcrossSources(toSample, tp, focalT, ray, vp, near, far, BvvUtils.RAY_SEARCH_RADIUS_VOXELS);
-        if (result == null || result[3] < PEAK_SIGNIFICANCE) {
-            final double[] wide = searchPeakAcrossSources(toSample, tp, focalT, ray, vp, near, far, BvvUtils.RAY_SEARCH_RADIUS_VOXELS_WIDE);
+        final boolean unbounded = budgetNanos == BvvUtils.NO_DEADLINE;
+        final long startNanos = System.nanoTime();
+        final long deadline = unbounded ? BvvUtils.NO_DEADLINE : startNanos + budgetNanos;
+        final long hardDeadline = unbounded ? BvvUtils.NO_DEADLINE : startNanos + PICK_HARD_CAP_NANOS;
+        long tp0 = BvvProfiler.start();
+        double[] result = searchPeakAcrossSources(toSample, tp, focalT, ray, vp, near, far, BvvUtils.RAY_SEARCH_RADIUS_VOXELS, hardDeadline);
+        BvvProfiler.stop("rayMaxima pass 1 (tight)", tp0);
+        if ((result == null || result[3] < PEAK_SIGNIFICANCE) && !BvvUtils.pastDeadline(deadline)) {
+            tp0 = BvvProfiler.start();
+            final double[] wide = searchPeakAcrossSources(toSample, tp, focalT, ray, vp, near, far, BvvUtils.RAY_SEARCH_RADIUS_VOXELS_WIDE, hardDeadline);
+            BvvProfiler.stop("rayMaxima pass 2 (wide)", tp0);
             if (wide != null && (result == null || wide[3] > result[3])) {
-                if (result == null) SNTUtils.log("BVV: ray-max found nothing within "
-                        + BvvUtils.RAY_SEARCH_RADIUS_VOXELS + " voxels of the clicked point; widened to "
-                        + BvvUtils.RAY_SEARCH_RADIUS_VOXELS_WIDE);
                 result = wide;
             }
         }
@@ -1388,13 +1406,18 @@ public class Bvv extends AbstractBigViewer {
             // current focal plane at all (common right after loading a dataset, or after navigating without scrolling
             // depth to match). Fall back to searching the ray's entire near-to-far extent rather than settling for a
             // dim/background sample or perpetually returning the (likely wrong) focal-plane position
-            final double[] full = searchPeakAcrossSources(toSample, tp, focalT, ray, vp, near, far, BvvUtils.RAY_SEARCH_RADIUS_VOXELS_FULL);
+            tp0 = BvvProfiler.start();
+            final long graceEnd = System.nanoTime() + PICK_FULL_RAY_GRACE_NANOS;
+            final long fullDeadline = unbounded ? BvvUtils.NO_DEADLINE
+                    : ((hardDeadline - graceEnd > 0) ? hardDeadline : graceEnd);
+            final double[] full = searchPeakAcrossSources(toSample, tp, focalT, ray, vp, near, far, BvvUtils.RAY_SEARCH_RADIUS_VOXELS_FULL, fullDeadline);
+            BvvProfiler.stop("rayMaxima pass 3 (full ray)", tp0);
             if (full != null && (result == null || full[3] > result[3])) {
-                SNTUtils.log("BVV: ray-max found nothing significant within " + BvvUtils.RAY_SEARCH_RADIUS_VOXELS_WIDE
-                        + " voxels of the focal plane either; searched the full ray instead");
                 result = full;
             }
         }
+        if (BvvUtils.pastDeadline(hardDeadline))
+            SNTUtils.log("BVV: pick hit its " + (PICK_HARD_CAP_NANOS / 1_000_000) + " ms hard cap; result may be partial");
         return result;
     }
 
@@ -1732,12 +1755,6 @@ public class Bvv extends AbstractBigViewer {
                         final double[] viewerPt = new double[3];
                         current.apply(target, viewerPt);
 
-                        if (SNTUtils.isDebugMode()) {
-                            SNTUtils.log(String.format(
-                                    "BVV recenter click: screen=(%d,%d) target=(%.3f,%.3f,%.3f) viewerZ=%.3f",
-                                    e.getX(), e.getY(), target[0], target[1], target[2], viewerPt[2]));
-                        }
-
                         if (reactTracingEnabled && renderingOptions.strategy == RecenterStrategy.ADAPTIVE) {
                             // Skip the recenter entirely when the click already lands close enough to the
                             // focal plane that foreshortening error is negligible. This is the common case
@@ -1758,22 +1775,34 @@ public class Bvv extends AbstractBigViewer {
                         dest.set(current.get(1, 3) + (cy - viewerPt[1]), 1, 3);
                         dest.set(current.get(2, 3) + (0  - viewerPt[2]), 2, 3);
                         // Calling setTransformAnimator replaces any running animation immediately (interruptible)
-                        vp.setTransformAnimator(new SimilarityTransformAnimator(current, dest, 0, 0, CENTER_ANIMATION_DURATION_MS));
+                        final SimilarityTransformAnimator animator =
+                                new SimilarityTransformAnimator(current, dest, 0, 0, CENTER_ANIMATION_DURATION_MS);
+                        vp.setTransformAnimator(animator);
 
                         if (reactTracingEnabled && renderingOptions.strategy == RecenterStrategy.ADAPTIVE) {
                             // Defer trace-click acceptance until the animation finishes and tiles for the
                             // new focal region have had a chance to stream in (see Tracer#handleClick)
                             final long settleDelayMs = CENTER_ANIMATION_DURATION_MS + RECENTER_SETTLE_BUFFER_MS;
+                            // The window is a hard cap: clicks are accepted as soon as the animator has delivered
+                            // its final transform (see AbstractTracer#isSceneSettling)
                             tracer.tracingSettleUntilMs = System.currentTimeMillis() + settleDelayMs;
+                            tracer.settleDone = animator::isComplete;
+                            // The target was resolved before the animation: this click stays valid
+                            tracer.settleArmedBy = e;
                             tracer.setTracingStatus(true, "Stabilizing...");
-                            // Clears the status once the *latest* settle window has elapsed. If another
-                            // recenter fires before this runs, tracingSettleUntilMs will have been pushed
-                            // further out and this no-ops, leaving it to the newer timer to clear instead
+                            // Clears the status once the *latest* settle window is over (cap elapsed or animation
+                            // complete). If another recenter fires before this runs, tracingSettleUntilMs will have
+                            // been pushed further out and this no-ops, leaving it to the newer timer to clear instead
                             final long expectedSettle = tracer.tracingSettleUntilMs;
-                            final javax.swing.Timer settleTimer = new javax.swing.Timer((int) settleDelayMs, ev -> {
-                                if (tracer.tracingSettleUntilMs == expectedSettle) tracer.setTracingStatus(false, null);
+                            final javax.swing.Timer settleTimer = new javax.swing.Timer(40, null);
+                            settleTimer.addActionListener(ev -> {
+                                if (tracer.tracingSettleUntilMs != expectedSettle) {
+                                    settleTimer.stop(); // superseded by a newer recenter
+                                } else if (!tracer.isSceneSettling()) {
+                                    settleTimer.stop();
+                                    tracer.setTracingStatus(false, null);
+                                }
                             });
-                            settleTimer.setRepeats(false);
                             settleTimer.start();
                         }
                     }
@@ -2669,14 +2698,16 @@ public class Bvv extends AbstractBigViewer {
         final VolumeViewerPanel p = getViewerPanel();
         if (p == null) return;
         final AffineTransform3D current = getViewerTransform();
-        p.setTransformAnimator(new bdv.viewer.animate.SimilarityTransformAnimator(
-                current, target, 0, 0, durationMs));
+        final bdv.viewer.animate.SimilarityTransformAnimator animator =
+                new bdv.viewer.animate.SimilarityTransformAnimator(current, target, 0, 0, durationMs);
+        p.setTransformAnimator(animator);
         // A click landing while this animation is still interpolating would resolve against a stale
         // transform (see AbstractTracer#handleClick's settle check). This viewer's own recenter-on-click
         // gesture arms that window itself; this covers every other caller (flyTo(), BookmarkManager,
         // SeedManager, GuidedTutorial#rotate(), ...) the same way.
         if (tracer != null && durationMs > 0) {
             tracer.tracingSettleUntilMs = System.currentTimeMillis() + durationMs + RECENTER_SETTLE_BUFFER_MS;
+            tracer.settleDone = animator::isComplete;
         }
     }
 
@@ -2797,19 +2828,8 @@ public class Bvv extends AbstractBigViewer {
                 (current != null && visible.contains(current))
                 ? java.util.Collections.singleton(current)
                 : visible;
-        if (SNTUtils.isDebugMode()) {
-            SNTUtils.log("BVV findRayMaxima: focalT=" + focalT + " near=" + near + " far=" + far
-                    + " sampling " + toSample.size() + " source(s)"
-                    + (current != null ? " (current-only: " + current.getSpimSource().getName() + ")" : ""));
-        }
-
-        final double[] result = searchPeakWithFallbacks(toSample, tp, focalT, ray, vp, near, far);
+        final double[] result = searchPeakWithFallbacks(toSample, tp, focalT, ray, vp, near, far, PICK_BUDGET_NANOS);
         final double[] peak = (result == null) ? null : new double[]{result[0], result[1], result[2]};
-        if (SNTUtils.isDebugMode()) {
-            SNTUtils.log("BVV findRayMaxima: final peak = "
-                    + (result == null ? "null" : String.format("(%.3f,%.3f,%.3f) normVal=%.4f",
-                            result[0], result[1], result[2], result[3])));
-        }
         return peak;
     }
 
@@ -2848,14 +2868,36 @@ public class Bvv extends AbstractBigViewer {
     private double[] searchPeakAcrossSources(final java.util.Collection<bdv.viewer.SourceAndConverter<?>> toSample,
                                              final int tp, final double focalT, final double[][] ray,
                                              final VolumeViewerPanel vp, final double near, final double far,
-                                             final double searchRadiusVoxels) {
+                                             final double searchRadiusVoxels, final long deadlineNanos) {
         double[] bestPeak = null;
         double   bestVal  = Double.NEGATIVE_INFINITY;
         final bdv.viewer.ConverterSetups converterSetups = (bvvHandle != null) ? bvvHandle.getConverterSetups() : null;
         for (final bdv.viewer.SourceAndConverter<?> sac : toSample) {
             final bdv.viewer.Source<?> src = sac.getSpimSource();
             final int level = BvvUtils.bestMipLevel(vp, src, tp, pathOverlay.overlayRenderer.dCam, near, far);
-            final double[] p = BvvUtils.rayMaxima(ray[0], ray[1], src, tp, focalT, level, searchRadiusVoxels);
+            int usedLevel = level;
+            double[] p;
+            final int coarse = src.getNumMipmapLevels() - 1;
+            if (Double.isInfinite(searchRadiusVoxels) && coarse > level) {
+                // Whole-ray search: locate the depth at the coarsest level (few, usually resident, tiles), then
+                // descend towards the level BVV renders in steps of REFINE_LEVEL_STEP, each in a narrow window around
+                // the previous peak: touches a handful of tiles per step instead of the whole ray at fine resolution
+                p = BvvUtils.rayMaxima(ray[0], ray[1], src, tp, focalT, coarse, searchRadiusVoxels, deadlineNanos);
+                usedLevel = coarse;
+                while (p != null && usedLevel > level) {
+                    final int next = Math.max(level, usedLevel - REFINE_LEVEL_STEP);
+                    final double ratio = BvvUtils.voxelSize(src, tp, usedLevel) / BvvUtils.voxelSize(src, tp, next);
+                    final double radius = Double.isNaN(ratio) ? BvvUtils.RAY_SEARCH_RADIUS_VOXELS_WIDE
+                            : Math.clamp(2 * ratio, BvvUtils.RAY_SEARCH_RADIUS_VOXELS, 256);
+                    final double[] refined = BvvUtils.rayMaxima(ray[0], ray[1], src, tp,
+                            BvvUtils.rayParameter(ray, p), next, radius, deadlineNanos);
+                    if (refined == null) break; // out of time (or empty): keep the best peak so far, at its own level
+                    p = refined;
+                    usedLevel = next;
+                }
+            } else {
+                p = BvvUtils.rayMaxima(ray[0], ray[1], src, tp, focalT, level, searchRadiusVoxels, deadlineNanos);
+            }
             if (p == null) continue;
             // Normalize by each source's own display range so a channel with larger raw values
             // (e.g. 16-bit vs 8-bit, or simply un-normalized contrast) doesn't always win the
@@ -2863,13 +2905,7 @@ public class Bvv extends AbstractBigViewer {
             final ConverterSetup setup = (converterSetups != null) ? converterSetups.getConverterSetup(sac) : null;
             final double dispMin = (setup != null) ? setup.getDisplayRangeMin() : 0;
             final double dispMax = (setup != null) ? setup.getDisplayRangeMax() : 255;
-            final double val = BvvUtils.peakValue(p, src, tp, level, dispMin, dispMax);
-            if (SNTUtils.isDebugMode()) {
-                SNTUtils.log(String.format(
-                        "BVV searchPeakAcrossSources[radius=%.0f]: '%s' level=%d dispRange=[%.1f,%.1f] "
-                                + "point=(%.3f,%.3f,%.3f) normVal=%.4f",
-                        searchRadiusVoxels, src.getName(), level, dispMin, dispMax, p[0], p[1], p[2], val));
-            }
+            final double val = BvvUtils.peakValue(p, src, tp, usedLevel, dispMin, dispMax);
             if (val > bestVal) { bestVal = val; bestPeak = p; }
         }
         return (bestPeak == null) ? null : new double[]{bestPeak[0], bestPeak[1], bestPeak[2], bestVal};
@@ -6049,7 +6085,7 @@ public class Bvv extends AbstractBigViewer {
                 @SuppressWarnings({"rawtypes"}) final RealRandomAccessible<RealType<?>> realRai =
                         (RealRandomAccessible<RealType<?>>) RealViews.affine(
                                 Views.interpolate((net.imglib2.RandomAccessible) Views.extendZero(
-                                        (RandomAccessibleInterval) chRai), new NLinearInterpolatorFactory()),
+                                        (RandomAccessibleInterval) chRai), new ClampingNLinearInterpolatorFactory()),
                                 totalT);
                 channels.add(Views.interval(Views.raster(realRai), refRai));
             }

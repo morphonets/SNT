@@ -37,7 +37,7 @@ import net.imagej.ImgPlus;
 import net.imglib2.cache.img.optional.CacheOptions;
 import net.imglib2.RandomAccessibleInterval;
 import net.imglib2.img.cell.AbstractCellImg;
-import net.imglib2.interpolation.randomaccess.NLinearInterpolatorFactory;
+import net.imglib2.interpolation.randomaccess.ClampingNLinearInterpolatorFactory;
 import net.imglib2.loops.LoopBuilder;
 import net.imglib2.realtransform.AffineTransform3D;
 import net.imglib2.type.NativeType;
@@ -326,14 +326,6 @@ public final class BvvUtils {
         t.applyInverse(nearW, nearV);
         t.applyInverse(farW, farV);
 
-        if (SNTUtils.isDebugMode()) {
-            SNTUtils.log(String.format(
-                    "BVV ray: screen=(%.1f,%.1f) center=(%.1f,%.1f) dCam=%.1f near=%.1f far=%.1f%n"
-                            + "  nearW=(%.3f,%.3f,%.3f) farW=(%.3f,%.3f,%.3f)",
-                    screenX, screenY, cx, cy, dCam, nearClip, farClip,
-                    nearW[0], nearW[1], nearW[2], farW[0], farW[1], farW[2]));
-        }
-
         return new double[][]{nearW, farW};
     }
 
@@ -509,7 +501,7 @@ public final class BvvUtils {
     private static <T extends RealType<T>> double sampleAt(final RandomAccessibleInterval<?> raiRaw, final double[] voxPt) {
         final RandomAccessibleInterval<T> rai = (RandomAccessibleInterval<T>) raiRaw;
         final net.imglib2.RealRandomAccess<T> ra = Views.interpolate(Views.extendZero(rai),
-                new NLinearInterpolatorFactory<>()).realRandomAccess();
+                new ClampingNLinearInterpolatorFactory<>()).realRandomAccess();
         ra.setPosition(voxPt);
         return ra.get().getRealDouble();
     }
@@ -570,6 +562,9 @@ public final class BvvUtils {
      */
     static final double RAY_SEARCH_RADIUS_VOXELS_FULL = Double.POSITIVE_INFINITY;
 
+    /** Max number of times {@link #rayMaxima} widens its window when the maximum lies on a window edge */
+    static final int MAX_EDGE_GROWTHS = 4;
+
     /**
      * Walks the world-space ray from nearW to farW and returns the world-space
      * position of the intensity maximum near the focal plane. Sub-voxel accuracy
@@ -603,6 +598,68 @@ public final class BvvUtils {
                               final double focalT,
                               final int level,
                               final double searchRadiusVoxels) {
+        return rayMaxima(nearW, farW, src, timePoint, focalT, level, searchRadiusVoxels, NO_DEADLINE);
+    }
+
+    /** Value of {@code deadlineNanos} that disables the time limit */
+    static final long NO_DEADLINE = Long.MAX_VALUE;
+
+    /** Whether {@code deadlineNanos} (a {@link System#nanoTime()} value) has passed */
+    static boolean pastDeadline(final long deadlineNanos) {
+        return deadlineNanos != NO_DEADLINE && System.nanoTime() - deadlineNanos > 0;
+    }
+
+    /**
+     * Parametric position t in [0,1] of the point on the ray {@code near -> far} closest to {@code p}
+     *
+     * @param ray a 2x3 array {nearWorld, farWorld}
+     * @param p   a world position
+     * @return the parametric position along the ray
+     */
+    static double rayParameter(final double[][] ray, final double[] p) {
+        double dot = 0, len2 = 0;
+        for (int c = 0; c < 3; c++) {
+            final double d = ray[1][c] - ray[0][c];
+            dot += (p[c] - ray[0][c]) * d;
+            len2 += d * d;
+        }
+        return (len2 == 0) ? 0 : Math.clamp(dot / len2, 0, 1);
+    }
+
+    /**
+     * Size of the smallest voxel edge of a source level, in world units
+     *
+     * @param src       the source
+     * @param timePoint time point index
+     * @param level     mip level index
+     * @return the voxel size, or NaN if the transform is degenerate
+     */
+    static double voxelSize(final Source<?> src, final int timePoint, final int level) {
+        final AffineTransform3D t = new AffineTransform3D();
+        src.getSourceTransform(timePoint, level, t);
+        double min = Double.MAX_VALUE;
+        for (int c = 0; c < 3; c++) {
+            double colLen = 0;
+            for (int r = 0; r < 3; r++) { final double v = t.get(r, c); colLen += v * v; }
+            final double d = Math.sqrt(colLen);
+            if (d > 0 && d < min) min = d;
+        }
+        return (min == Double.MAX_VALUE) ? Double.NaN : min;
+    }
+
+    /**
+     * As {@link #rayMaxima(double[], double[], Source, int, double, int, double)}, but stops sampling once
+     * {@code deadlineNanos} has passed, returning the best peak found so far (or null if none). The limit is
+     * soft: it is checked between samples, so a single blocking tile read can overrun it
+     *
+     * @param deadlineNanos a {@link System#nanoTime()} deadline, or {@link #NO_DEADLINE}
+     */
+    static double[] rayMaxima(final double[] nearW, final double[] farW,
+                              final Source<?> src, final int timePoint,
+                              final double focalT,
+                              final int level,
+                              final double searchRadiusVoxels,
+                              final long deadlineNanos) {
         if (nearW == null || farW == null || src == null) return null;
 
         final double dx = farW[0] - nearW[0];
@@ -644,21 +701,13 @@ public final class BvvUtils {
         final RandomAccessibleInterval<?> rai = src.getSource(timePoint, level);
         if (rai == null) return null;
 
-        if (SNTUtils.isDebugMode()) {
-            SNTUtils.log(String.format(
-                    "BVV rayMaxima['%s']: level=%d len=%.3f minVoxel=%.4f step=%.4f nSteps=%d%n"
-                            + "  focalT=%.4f focalIdx=%d radiusVox=%.1f window=[%d,%d)",
-                    src.getName(), level, len, minVoxel, step, nSteps,
-                    focalT, focalIdx, searchRadiusVoxels, i0, i1));
-        }
-
-        return sampleRay(nearW, farW, rai, srcT, dx, dy, dz, len, step, nSteps, i0, i1, src.getName());
+        return sampleRay(nearW, farW, rai, srcT, dx, dy, dz, len, step, nSteps, i0, i1, deadlineNanos);
     }
 
     /**
      * Typed inner worker for rayMaxima. The unchecked cast is safe because any
      * imglib2 source pixel type is a RealType at runtime; T is captured here so
-     * that Views. Interpolate and NLinearInterpolatorFactory unify without raw types.
+     * that Views. Interpolate and ClampingNLinearInterpolatorFactory unify without raw types.
      */
     @SuppressWarnings("unchecked")
     private static <T extends RealType<T>> double[] sampleRay(
@@ -667,13 +716,13 @@ public final class BvvUtils {
             final AffineTransform3D srcT,
             final double dx, final double dy, final double dz,
             final double len, final double step, final int nSteps,
-            final int i0, final int i1, final String debugName) {
+            final int i0, final int i1, final long deadlineNanos) {
 
         final RandomAccessibleInterval<T> rai = (RandomAccessibleInterval<T>) raiRaw;
         final net.imglib2.RealRandomAccess<T> ra =
                 Views.interpolate(
                         Views.extendZero(rai),
-                        new NLinearInterpolatorFactory<>()
+                        new ClampingNLinearInterpolatorFactory<>()
                 ).realRandomAccess();
 
         final double[] worldPt = new double[3];
@@ -681,25 +730,49 @@ public final class BvvUtils {
 
         // Buffered so a tied-maximum run (see below) can be detected after the fact,
         // without re-sampling the ray a second time
-        final double[] vals = new double[i1 - i0];
+        // Indexed by ray step, filled on demand: the window may grow (see below)
+        final double[] vals = new double[nSteps + 1];
         double maxVal = 0;
         int maxIdx = -1;
+        int lo = i0, hi = i1;
 
-        for (int i = i0; i < i1; i++) {
-            final double t = (i * step) / len;
-            worldPt[0] = nearW[0] + t * dx;
-            worldPt[1] = nearW[1] + t * dy;
-            worldPt[2] = nearW[2] + t * dz;
-            srcT.applyInverse(voxPt, worldPt);
-            ra.setPosition(voxPt);
-            final double val = ra.get().getRealDouble();
-            vals[i - i0] = val;
+        boolean timedOut = false;
+        for (int i = lo; i < hi; i++) {
+            if ((i & 7) == 0 && pastDeadline(deadlineNanos)) {
+                hi = i;
+                timedOut = true;
+                break;
+            }
+            final double val = sampleRayValue(nearW, dx, dy, dz, len, step, srcT, ra, worldPt, voxPt, i);
+            vals[i] = val;
             if (val > maxVal) {
                 maxVal = val;
                 maxIdx = i;
             }
         }
-
+        // A maximum on a window edge means the structure continues beyond it, so the true peak is not in the
+        // window: the plateau logic below would then anchor on the midpoint of a ramp. Grow the window toward
+        // that edge (bounded) until the maximum is interior or the ray ends
+        final int grow = Math.max(8, (i1 - i0) / 2);
+        int growths = 0;
+        while (maxIdx >= 0 && growths < MAX_EDGE_GROWTHS && !timedOut && !pastDeadline(deadlineNanos)) {
+            final boolean atLo = maxIdx <= lo && lo > 0;
+            final boolean atHi = maxIdx >= hi - 1 && hi < nSteps;
+            if (!atLo && !atHi) break;
+            final int from = atLo ? Math.max(0, lo - grow) : hi;
+            final int to = atLo ? lo : Math.min(nSteps, hi + grow);
+            for (int i = from; i < to; i++) {
+                final double val = sampleRayValue(nearW, dx, dy, dz, len, step, srcT, ra, worldPt, voxPt, i);
+                vals[i] = val;
+                if (val > maxVal) {
+                    maxVal = val;
+                    maxIdx = i;
+                }
+            }
+            if (atLo) lo = from;
+            else hi = to;
+            growths++;
+        }
         if (maxIdx < 0 || maxVal == 0) return null;
 
         // A saturated or otherwise flat-topped structure produces a contiguous run of samples tied at
@@ -709,28 +782,19 @@ public final class BvvUtils {
         // click, making an otherwise straight/saturated structure zig-zag
         final double plateauEps = maxVal * 1e-6; // tolerate float/interpolation noise, not real dips
         int runStart = maxIdx, runEnd = maxIdx;
-        while (runStart > i0 && vals[runStart - 1 - i0] >= maxVal - plateauEps) runStart--;
-        while (runEnd < i1 - 1 && vals[runEnd + 1 - i0] >= maxVal - plateauEps) runEnd++;
-        final int runStartInWindow = runStart, runEndInWindow = runEnd;
+        while (runStart > lo && vals[runStart - 1] >= maxVal - plateauEps) runStart--;
+        while (runEnd < hi - 1 && vals[runEnd + 1] >= maxVal - plateauEps) runEnd++;
 
         // A structure whose extent along the ray exceeds the search window (e.g. a large/saturated soma vs. the tight
         // RAY_SEARCH_RADIUS_VOXELS) gets its plateau cut off by i0/i1 rather than  by the actual data. Taking the
         // midpoint of that truncated run biases the result toward  whichever side the window happened to cut off;
         // continue outward past the window, still following the same contiguous plateau, until the real edges are found
         // (or the ray ends)
-        while (runStart > 0 && sampleRayValue(nearW, dx, dy, dz, len, step, srcT, ra, worldPt, voxPt, runStart - 1) >= maxVal - plateauEps)
+        while (runStart > 0 && !pastDeadline(deadlineNanos) && sampleRayValue(nearW, dx, dy, dz, len, step, srcT, ra, worldPt, voxPt, runStart - 1) >= maxVal - plateauEps)
             runStart--;
-        while (runEnd < nSteps - 1 && sampleRayValue(nearW, dx, dy, dz, len, step, srcT, ra, worldPt, voxPt, runEnd + 1) >= maxVal - plateauEps)
+        while (runEnd < nSteps - 1 && !pastDeadline(deadlineNanos) && sampleRayValue(nearW, dx, dy, dz, len, step, srcT, ra, worldPt, voxPt, runEnd + 1) >= maxVal - plateauEps)
             runEnd++;
         final int anchorIdx = (runStart + runEnd) / 2;
-
-        if (SNTUtils.isDebugMode()) {
-            SNTUtils.log(String.format(
-                    "BVV rayMaxima['%s']: maxIdx=%d maxVal=%.3f%n runInWindow=[%d,%d] runExtended=[%d,%d]%s anchorIdx=%d",
-                    debugName, maxIdx, maxVal, runStartInWindow, runEndInWindow, runStart, runEnd,
-                    (runStart != runStartInWindow || runEnd != runEndInWindow) ? " [plateau extended past search window]" : "",
-                    anchorIdx));
-        }
 
         // 3-point parabola refinement for sub-voxel accuracy (if not at endpoints). Harmless on a
         // genuine plateau: the immediate neighbors of its midpoint are themselves part of the flat
@@ -769,10 +833,6 @@ public final class BvvUtils {
                 nearW[1] + refinedT * dy,
                 nearW[2] + refinedT * dz
         };
-        if (SNTUtils.isDebugMode()) {
-            SNTUtils.log(String.format("BVV rayMaxima['%s']: refinedT=%.5f result=(%.3f,%.3f,%.3f)",
-                    debugName, refinedT, result[0], result[1], result[2]));
-        }
         return result;
     }
 

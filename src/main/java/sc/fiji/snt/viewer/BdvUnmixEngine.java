@@ -40,7 +40,7 @@ import net.imglib2.RandomAccessibleInterval;
 import net.imglib2.RealRandomAccessible;
 import net.imglib2.converter.BiConverter;
 import net.imglib2.converter.Converters;
-import net.imglib2.interpolation.randomaccess.NLinearInterpolatorFactory;
+import net.imglib2.interpolation.randomaccess.ClampingNLinearInterpolatorFactory;
 import net.imglib2.interpolation.randomaccess.NearestNeighborInterpolatorFactory;
 import net.imglib2.realtransform.AffineTransform3D;
 import net.imglib2.type.numeric.ARGBType;
@@ -373,7 +373,7 @@ class BdvUnmixEngine implements UnmixEngine {
                                                                              final Interpolation method) {
             final RandomAccessible<UnsignedShortType> extended = Views.extendZero(getSource(t, level));
             return (method == Interpolation.NLINEAR)
-                    ? Views.interpolate(extended, new NLinearInterpolatorFactory<>())
+                    ? Views.interpolate(extended, new ClampingNLinearInterpolatorFactory<>())
                     : Views.interpolate(extended, new NearestNeighborInterpolatorFactory<>());
         }
 

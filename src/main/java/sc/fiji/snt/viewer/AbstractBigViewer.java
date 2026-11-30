@@ -3953,6 +3953,20 @@ public abstract class AbstractBigViewer {
         // see Bvv#registerRecenterListener); left permanently at 0 otherwise
         protected volatile long tracingSettleUntilMs = 0;
 
+        // Optional early release for the window above: when set and it returns true (e.g., the camera animation that
+        // armed the window has delivered its final transform), the scene is considered settled even if
+        // tracingSettleUntilMs has not elapsed. The time window then acts only as a hard cap
+        protected volatile java.util.function.BooleanSupplier settleDone = null;
+        /** The click that armed the current settle window; it is never dropped by it */
+        protected volatile java.awt.event.MouseEvent settleArmedBy = null;
+
+        /** Whether a camera transform is still pending, i.e., click positions cannot be resolved reliably yet */
+        protected boolean isSceneSettling() {
+            if (System.currentTimeMillis() >= tracingSettleUntilMs) return false;
+            final java.util.function.BooleanSupplier done = settleDone;
+            return done == null || !done.getAsBoolean();
+        }
+
         protected AbstractTracer(final SNT snt) {
             if (snt == null || snt.getPathAndFillManager() == null) {
                 throw new IllegalArgumentException("Tracer can only be initialized with a valid SNT instance");
@@ -4015,7 +4029,7 @@ public abstract class AbstractBigViewer {
                 return; // a segment is still being traced; ignore further clicks until it lands
             }
 
-            if (System.currentTimeMillis() < tracingSettleUntilMs) {
+            if (e != settleArmedBy && isSceneSettling()) {
                 // An animated camera transform is still interpolating (or has just finished but tiles for the new focal
                 // region may still be streaming in): either Bvv's own ADAPTIVE recenter-on- click (see
                 // Bvv#registerRecenterListener) or an externally-triggered jump such as flyTo()/a bookmark/a
@@ -4023,6 +4037,7 @@ public abstract class AbstractBigViewer {
                 // Resolving a click's world position against a transform that's still moving would silently place a bad
                 // node or miss a fork target, so the click is dropped instead; the status row (set by the recenter
                 // listener, where applicable) already reads "Stabilizing..."
+                BvvProfiler.count("click.dropped (settling)");
                 showViewerBanner("Scene still stabilizing, please click again");
                 return;
             }

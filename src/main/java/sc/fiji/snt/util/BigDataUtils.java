@@ -897,7 +897,7 @@ public class BigDataUtils {
             if (timeDim < 0) return super.getInterpolatedSource(t, level, method);
             final net.imglib2.RandomAccessible<T> extended = Views.extendZero(getSource(t, level));
             return (method == bdv.viewer.Interpolation.NLINEAR)
-                    ? Views.interpolate(extended, new net.imglib2.interpolation.randomaccess.NLinearInterpolatorFactory<>())
+                    ? Views.interpolate(extended, new net.imglib2.interpolation.randomaccess.ClampingNLinearInterpolatorFactory<>())
                     : Views.interpolate(extended, new net.imglib2.interpolation.randomaccess.NearestNeighborInterpolatorFactory<>());
         }
 

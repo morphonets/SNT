@@ -119,6 +119,12 @@ public final class BvvProfiler {
         record(label, dt, edt);
     }
 
+    /** Records one occurrence of an event (no duration) under {@code label} */
+    public static void count(final String label) {
+        if (!ENABLED) return;
+        record(label, 0L, SwingUtilities.isEventDispatchThread());
+    }
+
     private static void record(final String label, final long dt, final boolean edt) {
         final Stat s = STATS.computeIfAbsent(label, k -> new Stat());
         s.count.increment();
