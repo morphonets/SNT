@@ -167,10 +167,11 @@ public class Bvv extends AbstractBigViewer {
     private double[] getClickedPosition(final MouseEvent e) {
         // A null event means "live cursor" (e.g., G key, Edit Mode): never cached, as null would otherwise match
         // lastPositionEvent (also null) and return a stale position
-        if (e == null) return getClickedPosition();
+        if (e == null) return getClickedPosition((java.awt.Point) null);
         if (e == lastPositionEvent) return lastPosition; // same physical click, already computed
         lastPositionEvent = e;
-        lastPosition = getClickedPosition();
+        // Use the event's own coordinates: the pointer may have moved by the time we get here
+        lastPosition = getClickedPosition(eventPointInDisplay(e));
         return lastPosition;
     }
 
@@ -207,9 +208,17 @@ public class Bvv extends AbstractBigViewer {
         frameProfileListener = null;
     }
 
-    private double[] getClickedPosition() {
+    /** Event coordinates in the display component's space (null if unavailable) */
+    private java.awt.Point eventPointInDisplay(final MouseEvent e) {
+        final VolumeViewerPanel vp = getViewerPanel();
+        if (vp == null || e.getComponent() == null) return null;
+        return javax.swing.SwingUtilities.convertPoint(e.getComponent(), e.getPoint(),
+                vp.getDisplay().getComponent());
+    }
+
+    private double[] getClickedPosition(final java.awt.Point screenPt) {
         // Use ray-maxima for accurate Z; fall back to focal-plane if ray misses.
-        final double[] peak = findClickRayMaxima();
+        final double[] peak = findClickRayMaxima(screenPt);
         if (peak != null) {
             return peak;
         }
@@ -2704,11 +2713,15 @@ public class Bvv extends AbstractBigViewer {
      * important (e.g. landmark placement).
      */
     public double[][] findClickRay() {
+        return findClickRay(null);
+    }
+
+    private double[][] findClickRay(final java.awt.Point screenPt) {
         if (pathOverlay == null) return null;
         final double dCam = pathOverlay.overlayRenderer.dCam;
         final double near = pathOverlay.overlayRenderer.nearClip;
         final double far = pathOverlay.overlayRenderer.farClip;
-        return BvvUtils.findClickRay(getViewerPanel(), dCam, near, far);
+        return BvvUtils.findClickRay(getViewerPanel(), dCam, near, far, screenPt);
     }
 
     /**
@@ -2725,9 +2738,14 @@ public class Bvv extends AbstractBigViewer {
      * source is loaded
      */
     public double[] findClickRayMaxima() {
+        return findClickRayMaxima(null);
+    }
+
+    /** As {@link #findClickRayMaxima()}, through an explicit display-space screen point (null: live pointer) */
+    private double[] findClickRayMaxima(final java.awt.Point screenPt) {
         final long t0 = BvvProfiler.start();
         try {
-            final double[][] ray = findClickRay();
+            final double[][] ray = findClickRay(screenPt);
             return (ray == null) ? null : findRayMaxima(ray);
         } finally {
             BvvProfiler.stop("findClickRayMaxima", t0);
@@ -5844,7 +5862,7 @@ public class Bvv extends AbstractBigViewer {
             return new AbstractAction("Add Marker") {
                 @Override
                 public void actionPerformed(final java.awt.event.ActionEvent e) {
-                    final double[] pos = getClickedPosition();
+                    final double[] pos = getClickedPosition((java.awt.Point) null);
                     if (pos != null) placeMarker(pos); // warning message if null
                 }
             };

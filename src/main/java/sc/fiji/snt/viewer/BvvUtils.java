@@ -352,8 +352,21 @@ public final class BvvUtils {
                                    final double dCam,
                                    final double nearClip,
                                    final double farClip) {
+        return findClickRay(vp, dCam, nearClip, farClip, null);
+    }
+
+    /**
+     * Same as {@link #findClickRay(VolumeViewerPanel, double, double, double)} but through an explicit screen point
+     * (display-component coordinates, e.g. from a mouse event), so that the ray does not depend on where the pointer
+     * is by the time the handler runs. If {@code screenPt} is null, the current pointer position is used
+     */
+    static double[][] findClickRay(final VolumeViewerPanel vp,
+                                   final double dCam,
+                                   final double nearClip,
+                                   final double farClip,
+                                   final Point screenPt) {
         if (vp == null) return null;
-        final Point mouse = vp.getDisplay().getComponent().getMousePosition();
+        final Point mouse = (screenPt != null) ? screenPt : vp.getDisplay().getComponent().getMousePosition();
         if (mouse == null) return null;
         return rayFromScreenPoint(vp, dCam, nearClip, farClip, mouse.x, mouse.y);
     }
