@@ -77,6 +77,8 @@ public class SomaPalette extends WizardPalette {
     /** Largest volume (voxels) read into memory for streamed data */
     private static final long MAX_PROJECTION_VOXELS = 32_000_000L;
     private static final String SOMA_ROI = "soma";
+    // Preview is abandoned if there are more candidates (e.g., speckles w/o min. radius): each is heavy to process
+    private static final int MAX_CANDIDATES = 2500;
     // Somata smaller than this (preview pixels) are not realistic: avoids spurious detections out of the box
     private static final double DEFAULT_MIN_RADIUS_PX = 5;
     // User ROIs (solid) and detections (dashed, cyan) must be told apart even if both are ovals
@@ -373,15 +375,29 @@ public class SomaPalette extends WizardPalette {
         try {
             executor.execute(() -> {
                 if (gen != generation.get()) return;
+                IJ.resetEscape(); // Esc (with the image in focus) cancels the detection
                 final List<SomaUtils.SomaResult> results;
                 try {
-                    results = detect(planeAt(zPreview), p, () -> gen != generation.get());
+                    results = detect(planeAt(zPreview), p, () -> gen != generation.get() || IJ.escapePressed());
+                } catch (final SomaUtils.TooManyCandidatesException ex) {
+                    SwingUtilities.invokeLater(() -> {
+                        if (gen == generation.get()) w.showMessage("Too many candidates (" + ex.count() + "). "
+                                + "Increase Min. radius or Threshold", true);
+                    });
+                    return;
                 } catch (final RuntimeException ex) {
                     SNTUtils.error("Soma wizard: detection failed", ex);
+                    SwingUtilities.invokeLater(() -> {
+                        if (gen == generation.get()) w.showMessage("Detection failed. See Console for details", true);
+                    });
                     return;
                 }
+                final boolean aborted = IJ.escapePressed();
+                IJ.resetEscape();
                 if (gen == generation.get()) SwingUtilities.invokeLater(() -> {
-                    if (gen == generation.get()) w.showResults(results, p);
+                    if (gen != generation.get()) return;
+                    if (aborted) w.showMessage("Detection cancelled. Adjust any parameter to run it again", false);
+                    else w.showResults(results, p);
                 });
             });
         } catch (final RejectedExecutionException ignored) {
@@ -397,7 +413,7 @@ public class SomaPalette extends WizardPalette {
         final double minDistancePx = (p.minDistance() > 0) ? p.minDistance() / avg : (p.minDistance() < 0) ? -1 : 0;
         return SomaUtils.detectAllSomas(
                 (RandomAccessibleInterval<? extends RealType<?>>) plane, p.threshold(), minRadiusPx, minDistancePx,
-                cancelled);
+                cancelled, MAX_CANDIDATES);
     }
 
     private void commit() {
@@ -468,6 +484,7 @@ public class SomaPalette extends WizardPalette {
         private final JCheckBox autoThreshold = new JCheckBox("Auto");
         private final JCheckBox radiusOff = new JCheckBox("Off");
         private final JCheckBox distanceOff = new JCheckBox("Off");
+        private final Params startParams;
         private final JCheckBox mipCheck = new JCheckBox("MIP");
         private int lastSlice;
         private final JLabel thresholdValue = valueLabel();
@@ -524,8 +541,9 @@ public class SomaPalette extends WizardPalette {
 
             // Starting point only: the command keeps 0 (no limit) as its own default
             final double defaultRadius = DEFAULT_MIN_RADIUS_PX * (spacing[0] + spacing[1]) / 2d;
-            load((initial.minRadius() > 0) ? initial : new Params(initial.threshold(), defaultRadius,
-                    initial.minDistance(), initial.zSlice()));
+            startParams = (initial.minRadius() > 0) ? initial : new Params(initial.threshold(), defaultRadius,
+                    initial.minDistance(), initial.zSlice());
+            load(startParams);
             fitCanvasToPanel(root);
             add(root);
             pack();
@@ -636,6 +654,10 @@ public class SomaPalette extends WizardPalette {
                 clear.setToolTipText("Removes the ROIs drawn on the image (overlay)");
                 clear.addActionListener(e -> clearUserRois());
                 pm.add(clear);
+                final JMenuItem reset = new JMenuItem("Reset Parameters", IconFactory.menuIcon(IconFactory.GLYPH.UNDO));
+                reset.setToolTipText("Restores the parameters the wizard started with, and clears the ROIs");
+                reset.addActionListener(e -> resetParameters());
+                pm.add(reset);
                 GuiUtils.MenuItems.addSeparator(pm, "Threshold Adjustment:");
                 final JMenuItem thr = new JMenuItem("Use Threshold Widget...", IconFactory.menuIcon(IconFactory.GLYPH.SLIDERS));
                 thr.setToolTipText("<html>Adjust intensity threshold using IJ's widget with histogram and further options."
@@ -775,6 +797,29 @@ public class SomaPalette extends WizardPalette {
             setOvals(null); // outdated
             debounce.restart();
             repaint(); // calls createSubtitle()
+        }
+
+        // Restores the parameters the wizard started with
+        private void resetParameters() {
+            roiButton.setSelected(false);
+            stopCapture();
+            clearUserRois();
+            final boolean wasMip = mipCheck.isSelected();
+            paletteImage.getProcessor().resetThreshold();
+            paletteImage.updateAndDraw();
+            radiusOff.setSelected(false);
+            distanceOff.setSelected(false);
+            load(startParams);
+            if (mipCheck.isSelected() != wasMip) paletteOptions.showMip(mipCheck.isSelected(), 1d);
+            setOvals(null);
+            requestDetection();
+        }
+
+        // Displays a message in the status line, e.g., why there are no detections
+        void showMessage(final String msg, final boolean error) {
+            setOvals(null);
+            statusLabel.setForeground((error) ? GuiUtils.Colors.errorColor() : infoColor);
+            statusLabel.setText(msg);
         }
 
         // Status while a detection is pending (generation: the request it refers to)
@@ -1046,7 +1091,10 @@ public class SomaPalette extends WizardPalette {
                     + "<li><b>Min. distance</b>: of two detections closer than this, only the strongest is kept "
                     + "(0: twice the min. radius). <i>Off</i> disables this, and the size filtering of "
                     + "<i>Min. radius</i>, for troubleshooting</li>"
-                    + "</ul><p>To measure somata, draw ROIs on the preview and press <b>M</b> (ImageJ's "
+                    + "</ul><p>Press <b>Esc</b> (with the image in focus) to cancel a running detection, and "
+                    + "<i>Reset Parameters</i> (in the options menu) to start over. If there are too many candidates "
+                    + "(e.g., speckles), the preview is skipped: increase <i>Min. radius</i> or <i>Threshold</i>.</p>"
+                    + "<p>To measure somata, draw ROIs on the preview and press <b>M</b> (ImageJ's "
                     + "<i>Measure</i>): use the radii and distances to set <i>Min. radius</i> and <i>Min. distance</i>. "
                     + "Or press <i>From ROIs</i> and draw ovals, rectangles (bounding boxes) or straight lines "
                     + "(diameters) across a few somata: each is kept (solid magenta) and the parameters are set automatically (useful if the sliders are slow, e.g., for images "

@@ -497,6 +497,54 @@ public class SomaUtils {
             final double minRadius,
             final double minSomaDistance,
             final java.util.function.BooleanSupplier cancelled) {
+        return detectAllSomas(source, threshold, minRadius, minSomaDistance, cancelled, 0);
+    }
+
+    /** Thrown by detectAllSomas() when there are more candidates than the maximum allowed */
+    public static class TooManyCandidatesException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+        private final int count;
+        private final int max;
+
+        TooManyCandidatesException(final int count, final int max) {
+            super(count + " candidates (maximum is " + max + ")");
+            this.count = count;
+            this.max = max;
+        }
+
+        /** The number of candidates found */
+        public int count() {
+            return count;
+        }
+
+        /** The maximum number of candidates allowed */
+        public int max() {
+            return max;
+        }
+    }
+
+    /**
+     * Same as {@link #detectAllSomas(RandomAccessibleInterval, double, double, double, java.util.function.BooleanSupplier)},
+     * but gives up early if there are too many candidates, as characterizing each one is expensive
+     * (e.g., an image with many speckles and no minimum radius)
+     *
+     * @param source          input image (2D)
+     * @param threshold       intensity threshold. Use -1 for Otsu, NaN for mean.
+     * @param minRadius       minimum soma radius in voxels to include
+     * @param minSomaDistance minimum distance (in voxels) between soma centers (0: auto, negative: none)
+     * @param cancelled       polled between candidates. If it returns true, the somas found so far are returned
+     * @param maxCandidates   maximum number of candidates (after non-maximum suppression) to characterize. Zero
+     *                        or negative for no limit
+     * @return list of SomaResult, sorted by radius (largest first); empty list if none found
+     * @throws TooManyCandidatesException if the number of candidates exceeds {@code maxCandidates}
+     */
+    public static List<SomaResult> detectAllSomas(
+            final RandomAccessibleInterval<? extends RealType<?>> source,
+            final double threshold,
+            final double minRadius,
+            final double minSomaDistance,
+            final java.util.function.BooleanSupplier cancelled,
+            final int maxCandidates) {
 
         final List<SomaResult> results = new ArrayList<>();
 
@@ -550,6 +598,8 @@ public class SomaUtils {
         SNTUtils.log("  Finding EDT local maxima...");
         final List<long[]> somaCenters = findEDTLocalMaxima(edt, minRadius, effectiveMinSomaDistance);
         SNTUtils.log("  Found " + somaCenters.size() + " local maxima");
+        if (maxCandidates > 0 && somaCenters.size() > maxCandidates)
+            throw new TooManyCandidatesException(somaCenters.size(), maxCandidates);
 
         // 5. Build SomaResult for each local maximum (flood fill per soma)
         SNTUtils.log("  Characterizing " + somaCenters.size() + " candidate somas...");
