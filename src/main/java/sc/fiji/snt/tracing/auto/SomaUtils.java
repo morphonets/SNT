@@ -52,8 +52,10 @@ import smile.clustering.linkage.Linkage;
 import smile.clustering.linkage.SingleLinkage;
 
 import java.awt.Polygon;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -604,30 +606,82 @@ public class SomaUtils {
         // 8-connected neighborhood offsets
         final int[][] neighbors = {{-1, -1}, {-1, 0}, {-1, 1}, {0, -1}, {0, 1}, {1, -1}, {1, 0}, {1, 1}};
 
+        // Pixels already assigned to a plateau (neighboring pixels of equal EDT value)
+        final BitSet visited = new BitSet();
+        int nPlateaus = 0;
+
         for (long y = 1; y < height - 1; y++) {
             for (long x = 1; x < width - 1; x++) {
-                ra.setPosition(new long[]{x, y});
-                final double val = ra.get().getRealDouble();
+                if (visited.get((int) (y * width + x))) continue;
+                final double val = edtAt(ra, x, y);
 
-                // Must exceed minimum radius (EDT value = distance to edge ≈ radius)
-                if (val < minRadius) continue;
+                // Must exceed minimum radius (EDT value = distance to edge, approx. radius)
+                if (val <= 0 || val < minRadius) continue;
 
-                // Check if local maximum
-                boolean isMax = true;
+                // A pixel is a candidate if no neighbor is higher. Ties are common (e.g., somata centered
+                // between pixels, or with flat tops) and must not discard the soma
+                boolean higher = false;
+                boolean tie = false;
                 for (final int[] offset : neighbors) {
-                    ra.setPosition(new long[]{x + offset[0], y + offset[1]});
-                    if (ra.get().getRealDouble() >= val) {
-                        isMax = false;
+                    final double v = edtAt(ra, x + offset[0], y + offset[1]);
+                    if (v > val) {
+                        higher = true;
                         break;
                     }
+                    if (v == val) tie = true;
                 }
-
-                if (isMax) {
+                if (higher) continue;
+                if (!tie) {
                     maxima.add(new long[]{x, y});
                     edtValues.add(val);
+                    continue;
                 }
+
+                // Plateau: it is a maximum only if none of its pixels has a higher neighbor. One
+                // representative (closest to its centroid) is kept
+                final List<long[]> plateau = new ArrayList<>();
+                final ArrayDeque<long[]> stack = new ArrayDeque<>();
+                visited.set((int) (y * width + x));
+                stack.push(new long[]{x, y});
+                boolean isMax = true;
+                double sumX = 0;
+                double sumY = 0;
+                while (!stack.isEmpty()) {
+                    final long[] pos = stack.pop();
+                    plateau.add(pos);
+                    sumX += pos[0];
+                    sumY += pos[1];
+                    for (final int[] offset : neighbors) {
+                        final long nx = pos[0] + offset[0];
+                        final long ny = pos[1] + offset[1];
+                        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+                        final double v = edtAt(ra, nx, ny);
+                        if (v > val) {
+                            isMax = false;
+                        } else if (v == val && !visited.get((int) (ny * width + nx))) {
+                            visited.set((int) (ny * width + nx));
+                            stack.push(new long[]{nx, ny});
+                        }
+                    }
+                }
+                if (!isMax) continue;
+                final double cx = sumX / plateau.size();
+                final double cy = sumY / plateau.size();
+                long[] best = plateau.getFirst();
+                double bestDist = Double.MAX_VALUE;
+                for (final long[] pos : plateau) {
+                    final double d = (pos[0] - cx) * (pos[0] - cx) + (pos[1] - cy) * (pos[1] - cy);
+                    if (d < bestDist) {
+                        bestDist = d;
+                        best = pos;
+                    }
+                }
+                maxima.add(best);
+                edtValues.add(val);
+                nPlateaus++;
             }
         }
+        SNTUtils.log("  " + maxima.size() + " EDT maxima (" + nPlateaus + " from plateaus)");
 
         // Apply NMS if minSomaDistance is set
         if (minSomaDistance > 0 && maxima.size() > 1) {
@@ -635,6 +689,12 @@ public class SomaUtils {
         }
 
         return maxima;
+    }
+
+    private static double edtAt(final RandomAccess<FloatType> ra, final long x, final long y) {
+        ra.setPosition(x, 0);
+        ra.setPosition(y, 1);
+        return ra.get().getRealDouble();
     }
 
     /**
