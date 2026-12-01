@@ -84,6 +84,7 @@ public class SomaPalette extends WizardPalette {
     // User ROIs (solid) and detections (dashed, cyan) must be told apart even if both are ovals
     private static final String USER_ROI = "soma-user";
     private static final Color OVAL_COLOR = Color.CYAN;
+    private static final int FILL_ALPHA = 70; // (of 255) so that saturated somata do not hide the outline
     private static final Color USER_ROI_COLOR = Color.MAGENTA;
     private static final BasicStroke DETECTION_STROKE = new BasicStroke(1.5f, BasicStroke.CAP_BUTT,
             BasicStroke.JOIN_MITER, 10f, new float[]{6f, 4f}, 0f);
@@ -144,6 +145,8 @@ public class SomaPalette extends WizardPalette {
     private double[] spacing = {1, 1};
     // Tool active before ROI capture (-1: none to restore), and whether we opened IJ's Threshold widget
     private int previousTool = -1;
+    private Color detectionColor = OVAL_COLOR;
+    private boolean fillDetections = true;
     private boolean thresholdWidgetOpened;
     private double dataMin;
     private double dataMax;
@@ -485,6 +488,7 @@ public class SomaPalette extends WizardPalette {
         private final JCheckBox radiusOff = new JCheckBox("Off");
         private final JCheckBox distanceOff = new JCheckBox("Off");
         private final Params startParams;
+        private List<SomaUtils.SomaResult> shownResults;
         private final JCheckBox mipCheck = new JCheckBox("MIP");
         private int lastSlice;
         private final JLabel thresholdValue = valueLabel();
@@ -650,6 +654,33 @@ public class SomaPalette extends WizardPalette {
             apply.setToolTipText("Sets these parameters in the Detect Soma(s) prompt");
             apply.addActionListener(e -> commit());
             final JButton more = paletteOptions.getOptionsButton(pm -> {
+                GuiUtils.MenuItems.addSeparator(pm, "Detection Markers:");
+                final JMenuItem color = new JMenuItem("Contour Color...", IconFactory.menuIcon(IconFactory.GLYPH.COLOR));
+                color.setToolTipText("Sets the color of the detections");
+                color.addActionListener(e -> {
+                    final Color c = new GuiUtils(SomaWindow.this).getColor("Detection Color", detectionColor,
+                            (String[]) null);
+                    if (c != null) {
+                        detectionColor = c;
+                        redrawOvals();
+                    }
+                });
+                pm.add(color);
+                final JCheckBoxMenuItem fill = new JCheckBoxMenuItem("Fill Detections",
+                        IconFactory.menuIcon(IconFactory.GLYPH.FILL), fillDetections);
+                fill.setToolTipText("Tints the interior of detections, which helps when somata are small or saturated");
+                fill.addActionListener(e -> {
+                    fillDetections = fill.isSelected();
+                    redrawOvals();
+                });
+                pm.add(fill);
+                GuiUtils.MenuItems.addSeparator(pm, "Threshold Adjustment:");
+                final JMenuItem thr = new JMenuItem("Use Threshold Widget...", IconFactory.menuIcon(IconFactory.GLYPH.SLIDERS));
+                thr.setToolTipText("<html>Adjust intensity threshold using IJ's widget with histogram and further options."
+                        + "<br>Only the lower bound is used (somata are brighter than the threshold)");
+                thr.addActionListener(e -> useThresholdWidget());
+                pm.add(thr);
+                GuiUtils.MenuItems.addSeparator(pm, "Start Over:");
                 final JMenuItem clear = new JMenuItem("Clear ROIs", IconFactory.menuIcon(IconFactory.GLYPH.TRASH));
                 clear.setToolTipText("Removes the ROIs drawn on the image (overlay)");
                 clear.addActionListener(e -> clearUserRois());
@@ -658,12 +689,7 @@ public class SomaPalette extends WizardPalette {
                 reset.setToolTipText("Restores the parameters the wizard started with, and clears the ROIs");
                 reset.addActionListener(e -> resetParameters());
                 pm.add(reset);
-                GuiUtils.MenuItems.addSeparator(pm, "Threshold Adjustment:");
-                final JMenuItem thr = new JMenuItem("Use Threshold Widget...", IconFactory.menuIcon(IconFactory.GLYPH.SLIDERS));
-                thr.setToolTipText("<html>Adjust intensity threshold using IJ's widget with histogram and further options."
-                        + "<br>Only the lower bound is used (somata are brighter than the threshold)");
-                thr.addActionListener(e -> useThresholdWidget());
-                pm.add(thr);
+
                 paletteOptions.addHelpItem(pm, helpHtml(), this);
                 paletteOptions.addTourItem(pm, this::startTour);
             });
@@ -797,6 +823,11 @@ public class SomaPalette extends WizardPalette {
             setOvals(null); // outdated
             debounce.restart();
             repaint(); // calls createSubtitle()
+        }
+
+        // Redraws the detections shown (after a change of their appearance)
+        private void redrawOvals() {
+            setOvals(shownResults);
         }
 
         // Restores the parameters the wizard started with
@@ -980,6 +1011,7 @@ public class SomaPalette extends WizardPalette {
 
         // Replaces the detections shown, leaving other overlays (e.g., the MIP) as they are. Null for none
         private void setOvals(final List<SomaUtils.SomaResult> results) {
+            shownResults = results;
             final Overlay old = paletteImage.getOverlay();
             final Overlay ov = new Overlay();
             if (old != null) {
@@ -991,7 +1023,14 @@ public class SomaPalette extends WizardPalette {
                 for (final SomaUtils.SomaResult r : results) {
                     final Roi roi = r.toRoi(SomaUtils.OUTPUT_CIRCLE);
                     roi.setName(SOMA_ROI);
-                    roi.setStrokeColor(OVAL_COLOR);
+                    if (fillDetections) {
+                        // A filled ROI has no outline: the tint is a separate ROI
+                        final Roi tint = (Roi) roi.clone();
+                        tint.setFillColor(new Color(detectionColor.getRed(), detectionColor.getGreen(),
+                                detectionColor.getBlue(), FILL_ALPHA));
+                        ov.add(tint);
+                    }
+                    roi.setStrokeColor(detectionColor);
                     roi.setStroke(DETECTION_STROKE);
                     ov.add(roi);
                 }
@@ -1091,9 +1130,11 @@ public class SomaPalette extends WizardPalette {
                     + "<li><b>Min. distance</b>: of two detections closer than this, only the strongest is kept "
                     + "(0: twice the min. radius). <i>Off</i> disables this, and the size filtering of "
                     + "<i>Min. radius</i>, for troubleshooting</li>"
-                    + "</ul><p>Press <b>Esc</b> (with the image in focus) to cancel a running detection, and "
+                    + "</ul><p>Press <b>Esc</b> (with the image active) to cancel a running detection, and "
                     + "<i>Reset Parameters</i> (in the options menu) to start over. If there are too many candidates "
-                    + "(e.g., speckles), the preview is skipped: increase <i>Min. radius</i> or <i>Threshold</i>.</p>"
+                    + "(e.g., speckles), the preview may be skipped: increase <i>Min. radius</i> or <i>Threshold</i>.</p>"
+                    + "<p>The preview is read-only: edits made to the displayed image (e.g., inverting, filtering) are "
+                    + "transient and are not used for detection, which runs on the original data.</p>"
                     + "<p>To measure somata, draw ROIs on the preview and press <b>M</b> (ImageJ's "
                     + "<i>Measure</i>): use the radii and distances to set <i>Min. radius</i> and <i>Min. distance</i>. "
                     + "Or press <i>From ROIs</i> and draw ovals, rectangles (bounding boxes) or straight lines "
