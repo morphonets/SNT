@@ -29,13 +29,11 @@ import sc.fiji.snt.SNT;
 import sc.fiji.snt.SNTUI;
 import sc.fiji.snt.SNTUtils;
 
-import javax.swing.BorderFactory;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
-import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
@@ -56,6 +54,8 @@ import java.util.function.Consumer;
  * @author Tiago Ferreira
  */
 abstract class WizardPalette implements Runnable {
+
+    static { net.imagej.patcher.LegacyInjector.preinit(); } // required for _every_ class that imports ij. classes
 
     protected final SNT snt;
     protected Window parent;

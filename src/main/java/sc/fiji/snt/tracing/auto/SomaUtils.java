@@ -467,7 +467,7 @@ public class SomaUtils {
      *                        applied to eliminate clusters of spurious detections. If &le; 0 and minRadius &gt; 0,
      *                        defaults to 2 * minRadius (adjacent somas can't be closer than the sum of their radii),
      *                        so callers don't need to set this to avoid duplicate hits from EDT ridge noise. Pass 0
-     *                        with a 0 minRadius for no distance filtering at all.
+     *                        with a 0 minRadius, or any negative value, for no distance filtering at all.
      * @return list of SomaResult, sorted by radius (largest first); empty list if none found
      */
     public static List<SomaResult> detectAllSomas(
@@ -507,7 +507,8 @@ public class SomaUtils {
 
         // Default separation to 2x minRadius (touching-soma distance) so NMS runs by default instead of requiring a
         // second, decoupled knob
-        final double effectiveMinSomaDistance = (minSomaDistance <= 0 && minRadius > 0)
+        // (0: auto, negative: no suppression)
+        final double effectiveMinSomaDistance = (minSomaDistance == 0 && minRadius > 0)
                 ? 2 * minRadius : minSomaDistance;
 
         SNTUtils.log(String.format("detectAllSomas: %dx%d image, threshold=%s, minRadius=%.1f, minSomaDistance=%.1f",

@@ -169,12 +169,13 @@ public class SomaDetectorCmd extends CommonDynamicCmd implements Interactive {
                     "0 = no filtering (default)")
     private double minRadius = 0;
 
-    @Parameter(label = "Min. inter-soma distance", min = "0", required = false,
+    @Parameter(label = "Min. inter-soma distance", min = "-1", required = false,
             description = "<HTML>Minimum distance between soma centers in <b>spatially calibrated</b> units.<br>" +
                     "Non-maximum suppression removes detections that are<br>" +
                     "too close together, keeping only the strongest.<br>" +
                     "Only applies when detecting <b>" + SCOPE_ALL + "</b>.<br>" +
-                    "0 = auto (2x Min. radius, when set) otherwise no filtering")
+                    "0 = auto (2x Min. radius, when set) otherwise no filtering<br>" +
+                    "-1 = disabled (no suppression)")
     private double minSomaDistance = 0;
 
     @Parameter(label = "Expected no. of somata", min = "0", required = false,
@@ -628,7 +629,8 @@ public class SomaDetectorCmd extends CommonDynamicCmd implements Interactive {
         // Convert calibrated distances to pixel units for detection
         final double avgXYSpacing = (spacing[0] + spacing[1]) / 2.0;
         final double minRadiusPx = (minRadius > 0) ? minRadius / avgXYSpacing : 0;
-        final double minSomaDistancePx = (minSomaDistance > 0) ? minSomaDistance / avgXYSpacing : 0;
+        final double minSomaDistancePx = (minSomaDistance > 0) ? minSomaDistance / avgXYSpacing
+                : (minSomaDistance < 0) ? -1 : 0;
         List<SomaUtils.SomaResult> results = SomaUtils.detectAllSomas(img, threshold, zSlice, minRadiusPx, minSomaDistancePx);
         if (results.isEmpty()) {
             setStatus(null);
