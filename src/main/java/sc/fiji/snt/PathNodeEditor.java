@@ -550,6 +550,8 @@ public final class PathNodeEditor {
 	private Result structuralChange(final String msg) {
 		undoStack.clear();
 		releaseSecondaryPath();
+		// Paths were replaced with UI updates suppressed: rebuild the Path Manager list once
+		snt.getPathAndFillManager().resetListeners(null);
 		return new Result(true, msg, true);
 	}
 
