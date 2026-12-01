@@ -1742,6 +1742,8 @@ public class SNT extends MultiDThreePanes implements
 			rebuildWindow(xy);
 			xy = null;
 		}
+		// Replacing the tracing image is intentional: do not offer to reopen it
+		if (!sameImp && xy != null) getPrefs().setTemp("ignore-close-" + xy.getID(), true);
 		nullifyCanvases(!sameImp);
 		setFieldsFromImage(imp);
 		changeUIState(SNTUI.LOADING);
