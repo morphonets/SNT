@@ -3415,7 +3415,7 @@ public class Path implements Comparable<Path>, Cloneable {
 		if (getUseFitted() && sb.lastIndexOf("(Fitted)") < 0)
 			sb.append(" (Fitted)");
 		if (size() == 1)
-			sb.append(" [Single Point]");
+			sb.append(" [Single Node]");
 		if (swcType != SWC_UNDEFINED)
 			sb.append(" [").append(getSWCtypeName(swcType, false)).append("]");
 		return sb.toString();

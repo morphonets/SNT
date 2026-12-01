@@ -4151,8 +4151,8 @@ public class SNT extends MultiDThreePanes implements
 		if (temporaryPath != null) confirmTemporary(false);
 
 		if (justFirstPoint() && ui != null && ui.confirmTemporarySegments && !getConfirmation(
-				"Create a single point path? (such path is typically used to mark the cell soma)",
-				"Create Single Point Path?"))
+				"Create a single node path? (such path is typically used to mark the cell soma)",
+				"Create Single Node Path?"))
 		{
 			return;
 		}

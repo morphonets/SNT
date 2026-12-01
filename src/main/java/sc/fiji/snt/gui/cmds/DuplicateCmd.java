@@ -100,7 +100,7 @@ public class DuplicateCmd extends CommonDynamicCmd {
 		}
 		if (path.size() == 1) {
 			percentage = 100;
-			name = "single point path";
+			name = "single node path";
 			resolveInput("percentage");
 			resolveInput("msg");
 			getInfo().getMutableInput("percentage", Double.class).setLabel("");

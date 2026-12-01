@@ -144,7 +144,7 @@ public class PathExtensionAngleTest {
     public void testSinglePointPath() {
         path.addNode(new PointInImage(0, 0, 0));
         double angle = path.getExtensionAngleXY();
-        assertTrue("Single point path should return NaN", Double.isNaN(angle));
+        assertTrue("Single node path should return NaN", Double.isNaN(angle));
     }
 
     @Test
@@ -250,7 +250,7 @@ public class PathExtensionAngleTest {
     public void test3DCompassAngleSinglePoint() {
         path.addNode(new PointInImage(0, 0, 0));
         double angle = path.getExtensionAngle3D(false);
-        assertTrue("Single point 3D path should return NaN", Double.isNaN(angle));
+        assertTrue("Single node 3D path should return NaN", Double.isNaN(angle));
     }
 
     @Test
