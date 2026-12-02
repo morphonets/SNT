@@ -160,8 +160,13 @@ public abstract class GWDTTracerCommonCmd extends CommonDynamicCmd {
                     "If unchecked, ROI applies to all Z-slices.")
     private boolean roiPlaneOnly;
 
+    // Multi-soma commands only: reports on the input of the strategy chosen (see somaStrategyCallback())
+    @Parameter(required = false, persist = false, visibility = ItemVisibility.MESSAGE)
+    private String somaStatusMsg = " ";
+
     // Multi-soma commands only (hidden by all others, see isMultiSoma()). Declared here, and not in the multi-soma
-    // base class, so that they are listed right under the strategy they belong to
+    // base class, so that they are listed right under the strategy they belong to. Also hidden when they can be
+    // set from the soma wizard (see somaWizardAvailable()): SciJava cannot toggle widgets once the prompt is shown
     @Parameter(label = "Soma threshold", min = "-1", style = "format:#.00",
             description = "<HTML>Auto-detection only: Intensity threshold for soma detection.<br>" +
                     "-1 = automatic (Otsu's method)")
@@ -181,14 +186,8 @@ public abstract class GWDTTracerCommonCmd extends CommonDynamicCmd {
                     "-1 = disabled (no suppression)")
     protected double minSomaDistance = 0;
 
-    @Parameter(label = "Tune Parameters...", callback = "tuneSomaCallback",
-            description = "<HTML>Auto-detection only: Previews detection on the image being traced, to adjust<br>" +
-                    "<i>Soma threshold</i>, <i>Min. soma radius</i> and <i>Min. inter-soma distance</i> interactively.<br>" +
-                    "Detection then runs on the plane chosen in the preview (otherwise, on the displayed slice)")
-    private Button tuneSomaBtn;
-
     @Parameter(required = false, persist = false, visibility = ItemVisibility.MESSAGE)
-    private String HEADER3 = "<HTML><b>Thresholding";
+    private String HEADER3 = "<HTML><b>Neurite Detection";
 
     @Parameter(label = "Background threshold", min = "-1", style = "format:#.00",
             description = "<HTML>Intensity cutoff: pixels ≤ this value are background.<br>" +
@@ -255,7 +254,14 @@ public abstract class GWDTTracerCommonCmd extends CommonDynamicCmd {
                     "Set to 0 to disable. Default: 0 (disabled, experimental)")
     private double tipExtensionDistance = 0;
 
-    @Parameter(label = "Remove zigzags",
+    // Multi-soma commands only (hidden by all others, see isMultiSoma())
+    @Parameter(label = "Min. paths per cell", min = "1",
+            description = "<HTML>Minimum number of paths a traced cell must have to be kept.<br>" +
+                    "Cells with fewer paths (e.g., soma-only traces with no neurites)<br>" +
+                    "are discarded. Default: 2")
+    protected int minPathsPerCell = 2;
+
+    @Parameter(label = "Smooth zigzags",
             description = "<HTML>Iteratively smooth out zigzag artifacts at branch junctions.<br>" +
                     "Default: on")
     private boolean zigzagRemovalEnabled = true;
@@ -284,6 +290,30 @@ public abstract class GWDTTracerCommonCmd extends CommonDynamicCmd {
                     "<b>1–10</b>: Higher = fewer points, smaller files.<br>" +
                     "Default: 2")
     private double resampleStep = 2.0;
+
+    // Multi-soma commands only (hidden by all others, see isMultiSoma()). Declared here, and not in the multi-soma
+    // base class, so that they are listed before the options: widgets follow declaration order, base class first
+    @Parameter(required = false, persist = false, visibility = ItemVisibility.MESSAGE)
+    private String HEADER_TERRITORY = "<HTML><b>Territory Control";
+
+    @Parameter(label = "Territory reach", min = "-1", max = "1.5", stepSize = "0.1",
+            style = NumberWidget.SCROLL_BAR_STYLE,
+            description = "<HTML>How far each cell's tracing can extend toward its nearest neighbor,<br>" +
+                    "as a fraction of the inter-soma distance.<br>" +
+                    "<b>0.5</b>: Territories just touch at midpoint.<br>" +
+                    "<b>&gt; 0.5</b>: Territories overlap (exclusion mask still prevents re-tracing).<br>" +
+                    "<b>-1</b>: Disable territory limits (unlimited spread).<br>" +
+                    "Default: 0.5")
+    protected double caliperFraction = 0.5;
+
+    @Parameter(label = "Exclusion buffer (voxels)", min = "0", max = "20", stepSize = "1",
+            style = NumberWidget.SCROLL_BAR_STYLE,
+            description = "<HTML>Dilation radius applied around traced regions between passes.<br>" +
+                    "After tracing one soma, traced voxels are expanded by this buffer<br>" +
+                    "before being excluded from subsequent runs.<br>" +
+                    "<b>0</b>: No buffer (only exact traced voxels excluded).<br>" +
+                    "Default: 5")
+    protected int exclusionBuffer = 5;
 
     @Parameter(required = false, persist = false, visibility = ItemVisibility.MESSAGE)
     private String HEADER6 = "<HTML>&nbsp;<br><b>Options";
@@ -352,8 +382,9 @@ public abstract class GWDTTracerCommonCmd extends CommonDynamicCmd {
      */
     @SuppressWarnings("unused")
     protected void scoreMapFilterCallback() {
-        final MutableModuleItem<String> suffixItem =
-                getInfo().getMutableInput("secondaryImageSuffix", String.class);
+        // getMutableInput() throws an NPE if the input is not declared
+        final MutableModuleItem<String> suffixItem = (getInfo().getInput("secondaryImageSuffix") == null) ? null
+                : getInfo().getMutableInput("secondaryImageSuffix", String.class);
         if (suffixItem != null) {
             suffixItem.setVisibility(SCORE_MAP_OTHER.equals(scoreMapFilter)
                     ? ItemVisibility.NORMAL : ItemVisibility.INVISIBLE);
@@ -369,22 +400,62 @@ public abstract class GWDTTracerCommonCmd extends CommonDynamicCmd {
         return false;
     }
 
+    /**
+     * Whether the soma wizard (previewing detection on the image being traced) can be offered: multi-soma commands
+     * tracing an open image that is not streamed
+     *
+     * @return true if the wizard is available
+     */
+    protected boolean somaWizardAvailable() {
+        return isMultiSoma() && !isFileMode() && snt != null && !snt.isStreamMode();
+    }
+
+    /** Called when the soma wizard is chosen from the setup menu. Does nothing by default */
+    protected void tuneSomaCallback() {
+        // no-op
+    }
+
+    /** Adds the entry of the soma wizard to the setup menu. Does nothing by default */
+    protected void addSomaSetupItem(final javax.swing.JPopupMenu menu) {
+        // no-op
+    }
+
     /** Called when the strategy to determine soma/root location changes. Does nothing by default */
     protected void somaStrategyCallback() {
         // no-op
     }
 
-    /** Called when the button to tune the auto-detection of somata is pressed. Does nothing by default */
-    protected void tuneSomaCallback() {
-        // no-op
+    /**
+     * Sets the message displayed under the strategy of multi-soma commands
+     *
+     * @param html    the message
+     * @param refresh whether to refresh the prompt (not needed if called from a widget callback)
+     */
+    protected void setSomaStatus(final String html, final boolean refresh) {
+        somaStatusMsg = html;
+        if (refresh) javax.swing.SwingUtilities.invokeLater(this::refreshPrompt);
+    }
+
+    // The message widget under the setup button reports what the neurite wizard has set
+    private String neuriteMsg = " ";
+
+    private void setNeuriteMessage(final String html) {
+        neuriteMsg = (html == null) ? " " : html;
+        learnFromExampleMsg = neuriteMsg;
     }
 
     private void resolveMultiSomaInputs() {
-        if (isMultiSoma()) return;
+        if (!isMultiSoma()) {
+            resolveInput("somaStatusMsg");
+            resolveInput("HEADER_TERRITORY");
+            resolveInput("caliperFraction");
+            resolveInput("exclusionBuffer");
+            resolveInput("minPathsPerCell");
+        }
+        if (isMultiSoma() && !somaWizardAvailable()) return; // settings only reachable through the prompt
         resolveInput("somaThreshold");
         resolveInput("minSomaRadius");
         resolveInput("minSomaDistance");
-        resolveInput("tuneSomaBtn");
     }
 
     protected void initForImage() {
@@ -423,10 +494,10 @@ public abstract class GWDTTracerCommonCmd extends CommonDynamicCmd {
         readPreferences();
         if (learnedConfig != null) {
             applyConfig(learnedConfig, RECOMMENDED_ROWS::contains);
-            learnFromExampleMsg = "<HTML><font color='" + SNTColor.colorToString(GuiUtils.Colors.infoColor())
+            setNeuriteMessage("<HTML><font color='" + SNTColor.colorToString(GuiUtils.Colors.infoColor())
                     + "'>Parameters were learned from example paths. Press <i>Run</i> to trace.<br>"
                     + "If results are not satisfactory, adjust the example paths, press<br>"
-                    + "<i>Learn Parameters...</i>, and trace again.</font>";
+                    + "<i>Learn Parameters...</i>, and trace again.</font>");
         } else {
             suggestLearningIfPathsExist();
         }
@@ -516,6 +587,7 @@ public abstract class GWDTTracerCommonCmd extends CommonDynamicCmd {
         scoreMapFilterCallback(); // keep secondaryImageSuffix visibility in sync w/ reset scoreMapFilter
         // Learned values are gone: the window listing them would show stale 'current' values
         disposeLearnDialog();
+        setNeuriteMessage(" ");
         if (learnMessage != null) learnMessage.accept(" ");
     }
 
@@ -754,7 +826,34 @@ public abstract class GWDTTracerCommonCmd extends CommonDynamicCmd {
 
     @SuppressWarnings("unused")
     private void learnParametersCallback() {
-        learnFromSelectedPaths(msg -> learnFromExampleMsg = msg);
+        if (somaWizardAvailable()) showSetupMenu();
+        else learnFromSelectedPaths(this::setNeuriteMessage);
+    }
+
+    /** Label of the button offering the neurite and soma wizards (multi-soma commands) */
+    protected static final String SETUP_LABEL = "Interactive Setup...";
+
+    // Menu with the wizards, shown at the pointer: a SciJava button cannot hold a drop-down menu. It is built when
+    // requested, so that entries can reflect the current state of the prompt
+    private void showSetupMenu() {
+        final JDialog prompt = findPrompt();
+        if (prompt == null) {
+            learnFromSelectedPaths(this::setNeuriteMessage);
+            return;
+        }
+        final javax.swing.JPopupMenu menu = new javax.swing.JPopupMenu();
+        final javax.swing.JMenuItem neurites = new javax.swing.JMenuItem("Neurite Parameters...");
+        neurites.setToolTipText(LEARN_DESCRIPTION);
+        neurites.addActionListener(e -> learnFromSelectedPaths(this::setNeuriteMessage));
+        menu.add(neurites);
+        addSomaSetupItem(menu);
+        javax.swing.SwingUtilities.invokeLater(() -> {
+            final java.awt.PointerInfo info = java.awt.MouseInfo.getPointerInfo();
+            final java.awt.Component invoker = prompt.getRootPane();
+            final java.awt.Point pt = (info == null) ? new java.awt.Point(20, 20) : info.getLocation();
+            if (info != null) javax.swing.SwingUtilities.convertPointFromScreen(pt, invoker);
+            menu.show(invoker, pt.x, pt.y);
+        });
     }
 
     // If there are paths to learn from, nudge the user (once per session) via the notification center
@@ -765,13 +864,14 @@ public abstract class GWDTTracerCommonCmd extends CommonDynamicCmd {
         learnHintQueued = true;
         GuiUtils.Notices.queueNotice(
                 "<HTML>Auto-tracing settings can be learned from your existing paths.<br>"
-                        + "Click here (or use <i>" + LEARN_LABEL + "</i> in the prompt).",
+                        + "Click here (or use the <i>" + (somaWizardAvailable() ? SETUP_LABEL : LEARN_LABEL)
+                        + "</i> button in the prompt).",
                 null, () -> {
                     if (findPrompt() != null) {
-                        learnParametersCallback();
+                        learnFromSelectedPaths(this::setNeuriteMessage);
                     } else {
                         msg(String.format("The %s prompt has meanwhile been closed. Reopen the command and use the <i>%s</i> button.",
-                                getInfo().getLabel(), LEARN_LABEL), "Prompt Closed");
+                                getInfo().getLabel(), somaWizardAvailable() ? SETUP_LABEL : LEARN_LABEL), "Prompt Closed");
                     }
                 });
     }
@@ -1002,34 +1102,52 @@ public abstract class GWDTTracerCommonCmd extends CommonDynamicCmd {
 
     private void applySelectedConfig(final AutoTraceConfigDialog dialog, final AutoTraceConfig config,
                                      final Consumer<String> message) {
-        applyConfig(config, dialog::isSelected);
-        message.accept("<HTML><font color='" + SNTColor.colorToString(GuiUtils.Colors.infoColor()) + "'>Applied selected parameters.</font>");
+        final List<String> applied = applyConfig(config, dialog::isSelected);
+        message.accept("<HTML><font color='" + SNTColor.colorToString(GuiUtils.Colors.infoColor()) + "'>"
+                + ((applied.isEmpty()) ? "No parameters applied." : "Learned: " + String.join(", ", applied) + ".")
+                + "</font>");
         SNTUtils.log("AutoTraceConfig: applied selected parameters to dialog");
     }
 
-    private void applyConfig(final AutoTraceConfig config, final Predicate<String> selected) {
+    private List<String> applyConfig(final AutoTraceConfig config, final Predicate<String> selected) {
+        final List<String> applied = new ArrayList<>();
         if (selected.test("backgroundThreshold") && !Double.isNaN(config.getBackgroundThreshold())) {
             backgroundThreshold = config.getBackgroundThreshold();
+            applied.add(itemLabel("backgroundThreshold"));
         }
         if (selected.test("lengthThreshold") && !Double.isNaN(config.getMinBranchIntensityLength())) {
             lengthThreshold = config.getMinBranchIntensityLength();
+            applied.add(itemLabel("lengthThreshold"));
         }
         if (selected.test("branchTuneMaxAngle") && !Double.isNaN(config.getBranchTuneMaxAngle())) {
             branchTuneMaxAngle = config.getBranchTuneMaxAngle();
+            applied.add(itemLabel("branchTuneMaxAngle"));
         }
         if (selected.test("scoreMapEnabled") && config.getScoreMapScales() != null) {
             // Only enable the filter if it is off: do not replace the type (or secondary layer) already in use
-            if (SCORE_MAP_NONE.equals(scoreMapFilter)) scoreMapFilter = SCORE_MAP_TUBENESS;
+            if (SCORE_MAP_NONE.equals(scoreMapFilter)) {
+                scoreMapFilter = SCORE_MAP_TUBENESS;
+                applied.add(itemLabel("scoreMapFilter"));
+            }
         }
         if (selected.test("reconnectMaxBridgeDist") && !Double.isNaN(config.getReconnectMaxBridgeDist())) {
             tipExtensionDistance = config.getReconnectMaxBridgeDist();
+            applied.add(itemLabel("tipExtensionDistance"));
         }
         if (selected.test("sphereOverlapThreshold") && !Double.isNaN(config.getSphereOverlapThreshold())) {
             sphereOverlapThreshold = config.getSphereOverlapThreshold();
+            applied.add(itemLabel("sphereOverlapThreshold"));
         }
         if (selected.test("resampleStep") && !Double.isNaN(config.getResampleStep())) {
             resampleStep = config.getResampleStep();
+            applied.add(itemLabel("resampleStep"));
         }
+        return applied;
+    }
+
+    private String itemLabel(final String field) {
+        final org.scijava.module.ModuleItem<?> item = getInfo().getInput(field);
+        return (item == null || item.getLabel() == null) ? field : item.getLabel();
     }
 
     // Current value of the parameters that a learned configuration can set, formatted as in the dialog
