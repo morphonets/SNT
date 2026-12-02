@@ -100,6 +100,7 @@ class QueueJumpingKeyListener implements KeyListener {
 		keyCommands.add(new CommandPaletteCommand());
 		keyCommands.add(new OpenNextImageCommand());
 		keyCommands.add(new OpenPreviousImageCommand());
+		keyCommands.add(new SeedUndoCommand()); // before AllowListedKeysCommand (handles Ctrl+Z)
 
 		// Allowlisted keys that should be passed through
 		keyCommands.add(new AllowListedKeysCommand());
@@ -116,6 +117,7 @@ class QueueJumpingKeyListener implements KeyListener {
 		keyCommands.add(new SelectNearestPathCommand());
 		keyCommands.add(new UIToggleCommands());
 		keyCommands.add(new UIUndoCommands());
+		keyCommands.add(new SeedDeleteCommand());
 
 		// Edit mode specific commands
 		keyCommands.add(new EditModeCommands());
@@ -129,7 +131,7 @@ class QueueJumpingKeyListener implements KeyListener {
 		// Early validation
 		if (KeyEvent.KEY_PRESSED != e.getID() || !tracerPlugin.isUIready() ||
 				(canvas != null && canvas.isEventsDisabled())) {
-			waiveKeyPress(e);
+			if (!deleteSeedsWhilePaused(e)) waiveKeyPress(e);
 			return;
 		}
 		if (e.getKeyCode() == KeyEvent.VK_ALT && canvas != null) {
@@ -235,6 +237,27 @@ class QueueJumpingKeyListener implements KeyListener {
 		} else if (canvas != null) {
 			canvas.selectNearestPathToMousePointer(shift_down);
 		}
+	}
+
+	/**
+	 * Seeds can be selected while SNT is paused, a state in which all key events are waived to IJ. Backspace/Delete
+	 * is thus intercepted here, unless an ROI exists (IJ would use the key to clear it).
+	 *
+	 * @return true if the event was handled
+	 */
+	private boolean deleteSeedsWhilePaused(final KeyEvent e) {
+		if (canvas == null || univ != null || KeyEvent.KEY_PRESSED != e.getID() || e.getModifiersEx() != 0
+				|| (e.getKeyCode() != KeyEvent.VK_BACK_SPACE && e.getKeyCode() != KeyEvent.VK_DELETE)
+				|| tracerPlugin.getUI() == null || tracerPlugin.getUIState() != SNTUI.SNT_PAUSED
+				|| canvas.getImage() == null || canvas.getImage().getRoi() != null)
+			return false;
+		final sc.fiji.snt.seed.SeedOverlay overlay = tracerPlugin.getSeedOverlay();
+		if (overlay == null || overlay.getSelectedSeeds().isEmpty()) return false;
+		final int n = overlay.removeSelectedUndoable();
+		if (n > 0) showStatus(n + ((n == 1) ? " seed deleted" : " seeds deleted") + " (undo: "
+				+ sc.fiji.snt.gui.GuiUtils.ctrlKey() + "+Z)");
+		e.consume();
+		return n > 0;
 	}
 
 	private void waiveKeyPress(final KeyEvent e) {
@@ -583,6 +606,43 @@ class QueueJumpingKeyListener implements KeyListener {
 				canvas.undoLastEditOperation();
 			else if (tracerPlugin.getUIState() == SNTUI.PARTIAL_PATH)
 				tracerPlugin.undoLastSegment();
+			e.consume();
+		}
+	}
+
+	/** Deletes the selected seeds (Backspace/Delete), mirroring AbstractBigViewer's seed deletion */
+	private class SeedDeleteCommand implements KeyCommand {
+		@Override
+		public boolean canHandle(KeyEvent e, KeyContext context) {
+			if (canvas == null || univ != null || canvas.isEditMode() || context.ctrlDown || context.altDown)
+				return false;
+			final boolean key = context.keyCode == KeyEvent.VK_BACK_SPACE || context.keyCode == KeyEvent.VK_DELETE;
+			final sc.fiji.snt.seed.SeedOverlay overlay = tracerPlugin.getSeedOverlay();
+			return key && overlay != null && !overlay.getSelectedSeeds().isEmpty();
+		}
+
+		@Override
+		public void execute(KeyEvent e, KeyContext context) {
+			final int n = tracerPlugin.getSeedOverlay().removeSelectedUndoable();
+			if (n > 0) showStatus(n + ((n == 1) ? " seed deleted" : " seeds deleted") + " (undo: "
+					+ sc.fiji.snt.gui.GuiUtils.ctrlKey() + "+Z)");
+			e.consume();
+		}
+	}
+
+	/** Reverts the last interactive seed deletion (Ctrl+Z). Ignored if there is nothing to undo */
+	private class SeedUndoCommand implements KeyCommand {
+		@Override
+		public boolean canHandle(KeyEvent e, KeyContext context) {
+			final sc.fiji.snt.seed.SeedOverlay overlay = tracerPlugin.getSeedOverlay();
+			return canvas != null && univ == null && context.ctrlDown && !context.shiftDown
+					&& context.keyCode == KeyEvent.VK_Z && overlay != null && overlay.canUndoDeletion();
+		}
+
+		@Override
+		public void execute(KeyEvent e, KeyContext context) {
+			final int n = tracerPlugin.getSeedOverlay().undoLastDeletion();
+			if (n > 0) showStatus(n + ((n == 1) ? " seed restored" : " seeds restored"));
 			e.consume();
 		}
 	}

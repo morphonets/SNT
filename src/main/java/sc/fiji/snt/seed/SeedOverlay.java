@@ -95,6 +95,8 @@ public class SeedOverlay {
      * remove seeds also remove them from this set.
      */
     private final Set<SeedPoint> selectedSeeds = new LinkedHashSet<>();
+    private static final int MAX_UNDO_DELETIONS = 100;
+    private final Deque<List<SeedPoint>> deletions = new ArrayDeque<>();
     private final List<SeedOverlayListener> listeners = new CopyOnWriteArrayList<>();
 
     /**
@@ -518,6 +520,49 @@ public class SeedOverlay {
         if (selectedSeeds.isEmpty()) return 0;
         final List<SeedPoint> snapshot = new ArrayList<>(selectedSeeds);
         return removeAll(snapshot);
+    }
+
+    /**
+     * Removes all currently selected seeds, remembering them so that the deletion can be reverted by
+     * {@link #undoLastDeletion()}. Meant for interactive (keyboard) deletions.
+     *
+     * @return the number of seeds removed (0 if nothing was selected)
+     */
+    public int removeSelectedUndoable() {
+        final List<SeedPoint> snapshot = new ArrayList<>(selectedSeeds);
+        final int n = removeSelected();
+        if (n > 0) {
+            synchronized (deletions) {
+                deletions.push(snapshot);
+                while (deletions.size() > MAX_UNDO_DELETIONS) deletions.removeLast();
+            }
+        }
+        return n;
+    }
+
+    /**
+     * Restores (and selects) the seeds removed by the last {@link #removeSelectedUndoable()} call.
+     *
+     * @return the number of seeds restored (0 if there is nothing to undo)
+     */
+    public int undoLastDeletion() {
+        final List<SeedPoint> last;
+        synchronized (deletions) {
+            last = deletions.isEmpty() ? null : deletions.pop();
+        }
+        if (last == null) return 0;
+        addAll(last);
+        setSelectedSeeds(last);
+        return last.size();
+    }
+
+    /**
+     * @return true if {@link #undoLastDeletion()} has something to restore
+     */
+    public boolean canUndoDeletion() {
+        synchronized (deletions) {
+            return !deletions.isEmpty();
+        }
     }
 
     /**

@@ -1577,7 +1577,7 @@ public abstract class AbstractBigViewer {
                 toggleEditMode();
             }
         });
-        // D/Backspace: deletes the last marker or seed(s) picked by clicking on it in the viewer. Speeds up the
+        // Backspace/Delete: deletes the last marker or seed(s) picked by clicking on it in the viewer. Speeds up the
         // curation of false positives. Seed deletions can be undone with Ctrl/Cmd+Z (markers: press M to re-add)
         final Action deleteSeeds = new AbstractAction("Delete Selected Marker/Seed(s)") {
             @Override
@@ -1601,8 +1601,8 @@ public abstract class AbstractBigViewer {
                         + GuiUtils.ctrlKey() + "+Z)");
             }
         };
-        sntIMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_D, 0), "snt-delete-selected-seeds");
         sntIMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_BACK_SPACE, 0), "snt-delete-selected-seeds");
+        sntIMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), "snt-delete-selected-seeds");
         sntAMap.put("snt-delete-selected-seeds", deleteSeeds);
         sntIMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_Z, java.awt.Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx()),
                 "snt-undo-seed-deletion");
