@@ -112,6 +112,7 @@ public class SomaPalette extends WizardPalette {
 
     private final Params initial;
     private final int level;
+    private final int channel;
     private final int sliceHint;
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
     private final AtomicInteger generation = new AtomicInteger();
@@ -165,10 +166,25 @@ public class SomaPalette extends WizardPalette {
      *                  Negative for the finest one that can be previewed, see {@link #recommendedLevel(List)}
      */
     public SomaPalette(final SNT snt, final Params initial, final int sliceHint, final int level) {
+        this(snt, initial, sliceHint, level, snt.getChannel());
+    }
+
+    /**
+     * Creates a wizard that previews detection on any channel of the image
+     *
+     * @param snt       the SNT instance
+     * @param initial   the parameters the wizard starts with
+     * @param sliceHint see {@link #SomaPalette(SNT, Params, int, int)}
+     * @param level     see {@link #SomaPalette(SNT, Params, int, int)}
+     * @param channel   the channel (1-based) the preview is read from. Other than the active one it must have the same
+     *                  dimensions as the active channel
+     */
+    public SomaPalette(final SNT snt, final Params initial, final int sliceHint, final int level, final int channel) {
         super(snt);
         this.initial = initial;
         this.sliceHint = sliceHint;
         this.level = level;
+        this.channel = channel;
         setParent(snt.getUI());
     }
 
@@ -218,7 +234,7 @@ public class SomaPalette extends WizardPalette {
         if (snt.isStreamMode()) {
             final var viewer = (snt.getUI() == null) ? null : snt.getUI().getActiveBigViewer();
             if (viewer == null) return "No active BDV/BVV viewer to read the preview from.";
-            final int srcIdx = snt.getChannel() - 1;
+            final int srcIdx = channel - 1;
             final List<BigDataUtils.LevelInfo> levels = viewer.getSourceLevels(srcIdx);
             if (levels.isEmpty()) return "The image data of the active viewer is not available.";
             // Any plane can be requested, including the max projection: the level must allow reading it all
@@ -241,8 +257,17 @@ public class SomaPalette extends WizardPalette {
                         SNTUtils.formatDouble(sp[1], 2), snt.getSpacingUnits());
             }
         } else {
-            final ImgPlus<?> img = snt.getLoadedDataAsImg(false);
-            if (img == null) return "No valid image data available.";
+            final ImgPlus<?> img;
+            if (channel == snt.getChannel()) {
+                img = snt.getLoadedDataAsImg(false);
+            } else {
+                final RandomAccessibleInterval<?> other = snt.getFullSourceData(channel);
+                img = (other == null) ? null : ImgUtils.wrapWithSpacing(other,
+                        new double[]{snt.getPixelWidth(), snt.getPixelHeight(), snt.getPixelDepth()},
+                        snt.getSpacingUnits());
+            }
+            if (img == null) return (channel == snt.getChannel()) ? "No valid image data available."
+                    : "Channel " + channel + " could not be read (does it differ in size from the active channel?).";
             data = Views.zeroMin(img);
             sp = new double[]{snt.getPixelWidth(), snt.getPixelHeight()};
         }
@@ -1087,6 +1112,7 @@ public class SomaPalette extends WizardPalette {
         @Override
         public String createSubtitle() {
             return "Soma Detection Preview" + ((planeNote != null) ? " (coarse)" : "")
+                    + ((snt.getChannelCount() > 1) ? " | C" + channel : "")
                     + ((planeLabel.isEmpty()) ? "" : " | " + planeLabel) + " | " + summary.trim();
         }
 

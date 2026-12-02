@@ -90,6 +90,11 @@ public class SomaDetectorCmd extends CommonDynamicCmd implements Interactive {
     public static final String SCOPE_ALL = "All somata in image";
     private static final String SCOPE_BRIGHTEST = "Brightest/largest soma only";
 
+    @Parameter(label = "Channel", min = "1", required = false, persist = false,
+            description = "<HTML>Channel to detect somata on (e.g., a nuclear stain such as DAPI).<br>" +
+                    "Defaults to the active channel. Must have the dimensions of the active channel")
+    private int channel = 0; // 0: active channel
+
     @Parameter(label = "Scope", choices = {SCOPE_BRIGHTEST, SCOPE_ALL},
             style = ChoiceWidget.RADIO_BUTTON_VERTICAL_STYLE,
             description = "<HTML>Detection scope:<br>" +
@@ -229,6 +234,15 @@ public class SomaDetectorCmd extends CommonDynamicCmd implements Interactive {
             return;
         }
         warnIfMaterializedCropActive();
+        final int nChannels = snt.getChannelCount();
+        // Preserve a valid channel supplied by a caller (scripts, SeedManager)
+        if (channel < 1 || channel > nChannels) channel = snt.getChannel();
+        if (nChannels > 1) {
+            final MutableModuleItem<Integer> channelItem = getInfo().getMutableInput("channel", Integer.class);
+            if (channelItem != null) channelItem.setMaximumValue(nChannels);
+        } else {
+            resolveInput("channel");
+        }
         if (snt != null && snt.isStreamMode()) {
             // Preserve an outputChoice already resolved by a caller (e.g. SeedManager's "Create Seeds from Somas..."
             // pre-resolving outputChoice=OUTPUT_SEEDS via CommandService#run); only fall back to  OUTPUT_BOOKMARK when
@@ -253,7 +267,7 @@ public class SomaDetectorCmd extends CommonDynamicCmd implements Interactive {
         initLevelChoice();
         // The plane only matters for 3D data, and Stream mode has its own depth options
         if (snt.isStreamMode() || img == null || img.numDimensions() < 3) resolveInput("planeChoice");
-        promptTitle = String.format("Detect Soma(s) [C=%d;T=%d%s]...", snt.getChannel(), snt.getFrame(), zLabelSuffix());
+        promptTitle = String.format("Detect Soma(s) [T=%d%s]...", snt.getFrame(), zLabelSuffix());
         getInfo().setLabel(promptTitle);
         resolveInput("percentileClip"); // simplify prompt for now. Adopt P10 default
         percentileClip = 10d;
@@ -392,7 +406,7 @@ public class SomaDetectorCmd extends CommonDynamicCmd implements Interactive {
         }
         // The wizard starts on the plane of the prompt, and goes back to the displayed slice if MIP is unchecked
         final SomaPalette w = new SomaPalette(snt, new SomaPalette.Params(threshold, minRadius, minSomaDistance,
-                resolveZSlice()), (imp == null) ? -1 : imp.getZ() - 1, selectedLevel());
+                resolveZSlice()), (imp == null) ? -1 : imp.getZ() - 1, selectedLevel(), channel);
         w.setParent(getPrompt());
         final SomaPalette.Params[] applied = new SomaPalette.Params[1];
         // The callback waits for the wizard so that, once it returns, SciJava refreshes the widgets of the prompt
@@ -481,6 +495,29 @@ public class SomaDetectorCmd extends CommonDynamicCmd implements Interactive {
         return zSlice;
     }
 
+    // Detection runs on the chosen channel: swaps the data of the active one (full resolution; coarser levels are
+    // read from the chosen channel by prepareLevel())
+    private boolean prepareChannel() {
+        if (channel == snt.getChannel()) return true;
+        if (channel < 1 || channel > snt.getChannelCount()) {
+            error("Channel " + channel + " does not exist.");
+            return false;
+        }
+        if (snt.isMaterializedCrop()) {
+            error("Detection on another channel is not supported on a materialized crop.");
+            return false;
+        }
+        final net.imglib2.RandomAccessibleInterval<?> data = snt.getFullSourceData(channel);
+        if (data == null) {
+            error("Channel " + channel + " could not be read. Does it differ in size from the active channel?");
+            return false;
+        }
+        img = ImgUtils.wrapWithSpacing(data, new double[]{snt.getPixelWidth(), snt.getPixelHeight(),
+                snt.getPixelDepth()}, snt.getSpacingUnits());
+        SNTUtils.log("Soma detection on channel " + channel);
+        return true;
+    }
+
     // Largest level (voxels) that is read into memory before detection: smaller ones are processed much faster
     private static final long MAX_LEVEL_VOXELS_IN_MEMORY = 64_000_000L;
     private boolean levelInMemory;
@@ -499,7 +536,7 @@ public class SomaDetectorCmd extends CommonDynamicCmd implements Interactive {
             return false;
         }
         final BigDataUtils.LevelInfo info = levels.get(chosen);
-        net.imglib2.RandomAccessibleInterval rai = viewer.getSourceData(snt.getChannel() - 1, info.level());
+        net.imglib2.RandomAccessibleInterval rai = viewer.getSourceData(channel - 1, info.level());
         if (rai == null || rai.numDimensions() != 3) {
             error("The image data of the active viewer is not available at resolution level " + info.level());
             return false;
@@ -540,7 +577,7 @@ public class SomaDetectorCmd extends CommonDynamicCmd implements Interactive {
             return;
         }
         int zSlice = resolveZSlice();
-        if (!prepareLevel()) {
+        if (!prepareChannel() || !prepareLevel()) {
             resetUI();
             return;
         }
@@ -760,7 +797,7 @@ public class SomaDetectorCmd extends CommonDynamicCmd implements Interactive {
             y += offset[1];
             z += offset[2];
         }
-        return new SeedPoint(x, y, z, confidence, centroid.radius, snt.getChannel(), snt.getFrame(), "soma",
+        return new SeedPoint(x, y, z, confidence, centroid.radius, channel, snt.getFrame(), "soma",
                 "soma-detector");
     }
 
