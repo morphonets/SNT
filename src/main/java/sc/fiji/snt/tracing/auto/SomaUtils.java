@@ -439,6 +439,23 @@ public class SomaUtils {
     }
 
     /**
+     * Creates a {@link SomaResult} that only describes a point (no mask or contour), e.g., for locations defined
+     * by the user or by another detector. Suitable for {@link AbstractGWDTTracer#traceMultiSoma(List)}, which only
+     * needs the location of somas (call {@link AbstractGWDTTracer#setAutoFilter(boolean) setAutoFilter(false)}
+     * to skip the filtering meant for blind detections)
+     *
+     * @param x      the X pixel coordinate
+     * @param y      the Y pixel coordinate
+     * @param zSlice the 0-based Z slice, or -1 for 2D images
+     * @param radius the soma radius in voxels (0 if unknown)
+     * @return the SomaResult
+     */
+    public static SomaResult pointSoma(final long x, final long y, final int zSlice, final double radius) {
+        return new SomaResult(new long[]{x, y}, new double[]{x, y}, null, null, Math.max(0, radius), -1, zSlice,
+                null, 0);
+    }
+
+    /**
      * Detects all somas using EDT local maxima approach.
      * Finds local maxima in the distance transform - these correspond to
      * centers of thick structures (somas), not thin structures (neurites).
@@ -844,7 +861,8 @@ public class SomaUtils {
      *                         detection. See above.
      * @param minRadius        minimum soma radius in voxels
      * @param minSomaDistance   minimum distance (in voxels) between soma centers
-     *                         for non-maximum suppression. If &le; 0, NMS is skipped.
+     *                         for non-maximum suppression. If 0, defaults to 2 * minRadius (when minRadius &gt; 0);
+     *                         if negative, NMS is skipped.
      * @return list of SomaResult, sorted by radius (largest first)
      */
     @SuppressWarnings("unchecked")

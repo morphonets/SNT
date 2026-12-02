@@ -379,9 +379,14 @@ public class SomaPalette extends WizardPalette {
             executor.execute(() -> {
                 if (gen != generation.get()) return;
                 IJ.resetEscape(); // Esc (with the image in focus) cancels the detection
+                final boolean[] escaped = {false};
                 final List<SomaUtils.SomaResult> results;
                 try {
-                    results = detect(planeAt(zPreview), p, () -> gen != generation.get() || IJ.escapePressed());
+                    results = detect(planeAt(zPreview), p, () -> {
+                        if (gen != generation.get()) return true;
+                        if (IJ.escapePressed()) escaped[0] = true;
+                        return escaped[0];
+                    });
                 } catch (final SomaUtils.TooManyCandidatesException ex) {
                     SwingUtilities.invokeLater(() -> {
                         if (gen == generation.get()) w.showMessage("Too many candidates (" + ex.count() + "). "
@@ -395,7 +400,7 @@ public class SomaPalette extends WizardPalette {
                     });
                     return;
                 }
-                final boolean aborted = IJ.escapePressed();
+                final boolean aborted = escaped[0];
                 IJ.resetEscape();
                 if (gen == generation.get()) SwingUtilities.invokeLater(() -> {
                     if (gen != generation.get()) return;
@@ -489,6 +494,7 @@ public class SomaPalette extends WizardPalette {
         private final JCheckBox distanceOff = new JCheckBox("Off");
         private final Params startParams;
         private List<SomaUtils.SomaResult> shownResults;
+        private boolean syncingFromWidget;
         private final JCheckBox mipCheck = new JCheckBox("MIP");
         private int lastSlice;
         private final JLabel thresholdValue = valueLabel();
@@ -772,14 +778,20 @@ public class SomaPalette extends WizardPalette {
 
         // Sets the slider from the threshold of the image (set by IJ's widget). EDT only
         void syncFromWidget() {
-            final ij.process.ImageProcessor ip = paletteImage.getProcessor();
-            final double lower = ip.getMinThreshold();
-            // Detection is bound by the lower threshold only: do not display a range that is not used
-            if (ip.getMaxThreshold() < dataMax) {
-                ip.setThreshold(lower, dataMax);
-                paletteImage.updateAndDraw();
+            if (syncingFromWidget) return; // updateAndDraw() below triggers imageUpdated()
+            syncingFromWidget = true;
+            try {
+                final ij.process.ImageProcessor ip = paletteImage.getProcessor();
+                final double lower = ip.getMinThreshold();
+                // Detection is bound by the lower threshold only: do not display a range that is not used
+                if (ip.getMaxThreshold() < dataMax - 1e-6 * (dataMax - dataMin)) {
+                    ip.setThreshold(lower, dataMax);
+                    paletteImage.updateAndDraw();
+                }
+                thresholdSlider.setValue(toSlider(lower, dataMin, dataMax));
+            } finally {
+                syncingFromWidget = false;
             }
-            thresholdSlider.setValue(toSlider(lower, dataMin, dataMax));
         }
 
         // Parameters currently set. EDT only
@@ -849,6 +861,8 @@ public class SomaPalette extends WizardPalette {
         // Displays a message in the status line, e.g., why there are no detections
         void showMessage(final String msg, final boolean error) {
             setOvals(null);
+            summary = " "; // the previous count is outdated
+            repaint(); // calls createSubtitle()
             statusLabel.setForeground((error) ? GuiUtils.Colors.errorColor() : infoColor);
             statusLabel.setText(msg);
         }

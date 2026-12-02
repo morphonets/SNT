@@ -23,18 +23,31 @@
 package sc.fiji.snt.plugin;
 
 import org.scijava.ItemVisibility;
+import ij.ImagePlus;
+import net.imagej.ImgPlus;
+import org.scijava.module.ModuleItem;
 import org.scijava.module.MutableModuleItem;
 import org.scijava.plugin.Parameter;
 import org.scijava.widget.NumberWidget;
 import sc.fiji.snt.SNTUtils;
 import sc.fiji.snt.Tree;
+import sc.fiji.snt.gui.SomaPalette;
+import sc.fiji.snt.seed.SeedOverlay;
+import sc.fiji.snt.seed.SeedPoint;
 import sc.fiji.snt.tracing.auto.AbstractGWDTTracer;
 import sc.fiji.snt.tracing.auto.SomaUtils;
 import sc.fiji.snt.util.ImgUtils;
 import sc.fiji.snt.util.TreeUtils;
 import sc.fiji.snt.gui.GuiUtils;
 
+import java.awt.EventQueue;
+import java.awt.SecondaryLoop;
+import java.awt.Toolkit;
+import java.awt.Window;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 
 /**
  * Abstract base for multi-soma GWDT autotracing commands. Provides shared
@@ -49,21 +62,13 @@ import java.util.List;
  */
 public abstract class GWDTMultiSomaCommonCmd extends GWDTTracerCommonCmd {
 
-    @Parameter(required = false, persist = false, visibility = ItemVisibility.MESSAGE)
-    private String HEADER_SOMA = "<HTML><b>Soma Detection";
-
-    @Parameter(label = "Min. soma radius", min = "0", style = "format:#.00",
-            description = "<HTML>Minimum soma radius in <b>spatially calibrated</b> units.<br>" +
-                    "Smaller detections are filtered out as noise.<br>" +
-                    "0 = no filtering (default)")
-    private double minSomaRadius = 0;
-
-    @Parameter(label = "Min. inter-soma distance", min = "0", style = "format:#.00",
-            description = "<HTML>Minimum distance between soma centers in <b>spatially calibrated</b> units.<br>" +
-                    "Non-maximum suppression removes detections that are<br>" +
-                    "too close together, keeping only the strongest.<br>" +
-                    "0 = auto (2x Min. soma radius, when set) otherwise no filtering")
-    private double minSomaDistance = 0;
+    private static final String STRAT_AUTO = "Auto-detect somata";
+    private static final String STRAT_SEEDS = "Seeds";
+    private static final String STRAT_BOOKMARKS = "Bookmarks/markers";
+    private static final int NO_PLANE = Integer.MIN_VALUE;
+    // The plane (0-based slice, or -1 for a max projection) chosen in the tuning wizard. Not a prompt parameter
+    private int tunedZSlice = NO_PLANE;
+    private SomaPalette wizard;
 
     @Parameter(required = false, persist = false, visibility = ItemVisibility.MESSAGE)
     private String HEADER_TERRITORY = "<HTML><b>Territory Control";
@@ -96,38 +101,133 @@ public abstract class GWDTMultiSomaCommonCmd extends GWDTTracerCommonCmd {
                     "are discarded. Default: 2")
     private int minPathsPerCell = 2;
 
+    @Override
+    protected boolean isMultiSoma() {
+        return true;
+    }
+
     /**
-     * Initializes multi-soma commands: hides {@code roiPlaneOnly} (no Roi concept applies to
-     * either strategy here) and narrows {@code somaStrategyChoice} (inherited from the parent,
-     * whose 5 Roi-based choices don't apply to multi-soma tracing) down to just
-     * {@code {SOMA_AUTO, SOMA_BOOKMARK}}.
+     * Initializes multi-soma commands: hides {@code roiPlaneOnly} (no Roi concept applies here) and replaces the
+     * choices of {@code somaStrategyChoice} (inherited from the parent, whose Roi-based choices do not apply to
+     * multi-soma tracing) by {@code {STRAT_AUTO, STRAT_SEEDS, STRAT_BOOKMARKS}}. The auto-detection settings
+     * (min. radius/distance) are only shown for the former.
      * <p>
      * Unlike the single-cell command, this is <em>not</em> Stream-mode-only
      */
     protected void initMultiSoma() {
+        final List<String> choices = List.of(STRAT_AUTO, STRAT_SEEDS, STRAT_BOOKMARKS);
         final MutableModuleItem<String> strategyItem = getInfo().getMutableInput("somaStrategyChoice", String.class);
         if (strategyItem != null) {
             strategyItem.setLabel("Strategy");
-            strategyItem.setChoices(List.of(SOMA_AUTO, SOMA_BOOKMARK));
+            strategyItem.setChoices(choices);
             strategyItem.setDescription("<HTML>How to determine soma locations:<dl>" +
-                    "<dt><i>" + SOMA_AUTO + "</i></dt>" +
-                    "<dd>Auto-detect all somata (EDT×intensity). Ignores any bookmarks/markers</dd>" +
-                    "<dt><i>" + SOMA_BOOKMARK + "</i></dt>" +
+                    "<dt><i>" + STRAT_AUTO + "</i></dt>" +
+                    "<dd>Detects all somata (EDT&times;intensity). Uses <i>Min. soma radius</i> and " +
+                    "<i>Min. inter-soma distance</i>. Ignores any seeds and bookmarks/markers</dd>" +
+                    "<dt><i>" + STRAT_SEEDS + "</i></dt>" +
+                    "<dd>Selected seeds (all visible seeds, if none is selected) define soma locations: one tree " +
+                    "per seed. Seeds may have been detected on another channel (e.g., DAPI)</dd>" +
+                    "<dt><i>" + STRAT_BOOKMARKS + "</i></dt>" +
                     "<dd>Selected bookmark(s)/marker(s) define soma locations: one tree per entry. " +
                     "If none are selected, all bookmarks/markers used</dd>" +
                     "</dl>");
-            if (!SOMA_AUTO.equals(somaStrategyChoice) && !SOMA_BOOKMARK.equals(somaStrategyChoice)) {
-                somaStrategyChoice = SOMA_AUTO;
-            }
+        }
+        if (isFileMode()) {
+            somaStrategyChoice = STRAT_AUTO; // no seeds, bookmarks or markers
+        } else if (SOMA_BOOKMARK.equals(somaStrategyChoice)) {
+            somaStrategyChoice = STRAT_BOOKMARKS; // choice saved by earlier versions
+        } else if (somaStrategyChoice == null || !choices.contains(somaStrategyChoice)) {
+            somaStrategyChoice = STRAT_AUTO;
+        } else if (STRAT_AUTO.equals(somaStrategyChoice) && hasSomaSeeds()) {
+            somaStrategyChoice = STRAT_SEEDS; // somata have just been detected: they are likely the input
         }
         resolveInput("roiPlaneOnly");
+        // The wizard reads the data of the image being traced, which is not available from a file or in Stream mode
+        if (isFileMode() || (snt != null && snt.isStreamMode())) resolveInput("tuneSomaBtn");
+        somaStrategyCallback();
+    }
+
+    /** The prompt of the command, to be set as the parent of the tuning wizard (null if not available) */
+    protected Window getPromptWindow() {
+        return null;
+    }
+
+    @Override
+    protected void tuneSomaCallback() {
+        if (wizard != null) {
+            wizard.focus();
+            return;
+        }
+        if (imgChoice != null && !imgChoice.startsWith(IMG_TRACED_CHOICE)) {
+            msg("The wizard previews detection on the image being traced. Set <i>Intensity image</i> accordingly.",
+                    "Image Not Applicable");
+            return;
+        }
+        final ImagePlus imp = snt.getImagePlus();
+        final int slice = (imp == null) ? -1 : imp.getZ() - 1;
+        final SomaPalette w = new SomaPalette(snt, new SomaPalette.Params(somaThreshold, minSomaRadius,
+                minSomaDistance, (tunedZSlice != NO_PLANE) ? tunedZSlice : slice), slice, -1);
+        if (getPromptWindow() != null) w.setParent(getPromptWindow());
+        final SomaPalette.Params[] applied = new SomaPalette.Params[1];
+        // The callback waits for the wizard so that, once it returns, SciJava refreshes the widgets of the prompt
+        // with the values set below. On the EDT, events are still processed while waiting
+        final boolean onEdt = EventQueue.isDispatchThread();
+        final SecondaryLoop loop = (onEdt) ? Toolkit.getDefaultToolkit().getSystemEventQueue().createSecondaryLoop()
+                : null;
+        final CountDownLatch latch = new CountDownLatch(1);
+        w.addListener(new SomaPalette.Listener() {
+            @Override
+            public void applied(final SomaPalette.Params params) {
+                applied[0] = params;
+            }
+
+            @Override
+            public void dismissed() {
+                // Queued, so that it cannot run before the loop is entered (we are on the EDT until then)
+                if (loop != null) EventQueue.invokeLater(loop::exit);
+                else latch.countDown();
+            }
+        });
+        wizard = w;
+        w.show();
+        if (loop != null) {
+            loop.enter();
+        } else {
+            try {
+                latch.await();
+            } catch (final InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        wizard = null;
+        final SomaPalette.Params p = applied[0];
+        if (p != null) {
+            somaThreshold = p.threshold();
+            minSomaRadius = p.minRadius();
+            minSomaDistance = p.minDistance();
+            tunedZSlice = p.zSlice();
+            SNTUtils.log("Soma detection plane: " + ((tunedZSlice < 0) ? "max projection" : "slice " + (tunedZSlice + 1)));
+        }
+    }
+
+    private boolean hasSomaSeeds() {
+        final SeedOverlay overlay = (snt == null) ? null : snt.getSeedOverlay();
+        return overlay != null && overlay.list().stream().anyMatch(sd -> "soma".equalsIgnoreCase(sd.type));
+    }
+
+    @Override
+    protected void somaStrategyCallback() {
+        final boolean auto = STRAT_AUTO.equals(somaStrategyChoice);
+        for (final String name : new String[]{"somaThreshold", "minSomaRadius", "minSomaDistance", "tuneSomaBtn"}) {
+            final ModuleItem<?> item = getInfo().getInput(name);
+            if (item instanceof MutableModuleItem<?> mutable)
+                mutable.setVisibility((auto) ? ItemVisibility.NORMAL : ItemVisibility.INVISIBLE);
+        }
     }
 
     @Override
     protected void readPreferences() {
         super.readPreferences();
-        minSomaRadius = prefService.getDouble(getClass(), "minSomaRadius", minSomaRadius);
-        minSomaDistance = prefService.getDouble(getClass(), "minSomaDistance", minSomaDistance);
         caliperFraction = prefService.getDouble(getClass(), "caliperFraction", caliperFraction);
         exclusionBuffer = prefService.getInt(getClass(), "exclusionBuffer", exclusionBuffer);
         minPathsPerCell = prefService.getInt(getClass(), "minPathsPerCell", minPathsPerCell);
@@ -136,8 +236,6 @@ public abstract class GWDTMultiSomaCommonCmd extends GWDTTracerCommonCmd {
     @Override
     protected void savePreferences() {
         super.savePreferences();
-        prefService.put(getClass(), "minSomaRadius", minSomaRadius);
-        prefService.put(getClass(), "minSomaDistance", minSomaDistance);
         prefService.put(getClass(), "caliperFraction", caliperFraction);
         prefService.put(getClass(), "exclusionBuffer", exclusionBuffer);
         prefService.put(getClass(), "minPathsPerCell", minPathsPerCell);
@@ -146,8 +244,9 @@ public abstract class GWDTMultiSomaCommonCmd extends GWDTTracerCommonCmd {
     @Override
     protected void applyDefaults() {
         super.applyDefaults();
-        minSomaRadius = 0;
-        minSomaDistance = 0;
+        somaStrategyChoice = STRAT_AUTO;
+        tunedZSlice = NO_PLANE;
+        somaStrategyCallback();
         caliperFraction = 0.5;
         exclusionBuffer = 5;
         minPathsPerCell = 2;
@@ -160,11 +259,15 @@ public abstract class GWDTMultiSomaCommonCmd extends GWDTTracerCommonCmd {
 
             status("Running multi-soma GWDT tracing...", false);
 
-            // Step 1: Get somas, either from bookmarks/markers or full auto-detection
+            // Step 1: Get somas, either from seeds, bookmarks/markers or full auto-detection
             setStatus("Detecting somata...");
-            final boolean seedFromMarkers = SOMA_BOOKMARK.equals(somaStrategyChoice);
+            final boolean fromSeeds = STRAT_SEEDS.equals(somaStrategyChoice);
+            final boolean seedFromMarkers = STRAT_BOOKMARKS.equals(somaStrategyChoice);
             final List<SomaUtils.SomaResult> somas;
-            if (seedFromMarkers) {
+            if (fromSeeds) {
+                somas = somasFromSeeds(chosenImp); // reports any problem
+                if (somas == null) return;
+            } else if (seedFromMarkers) {
                 final List<long[]> seeds = getPixelPositionsOfBookmarks(true);
                 if (seeds.isEmpty()) {
                     error((snt.isStreamMode())
@@ -186,13 +289,16 @@ public abstract class GWDTMultiSomaCommonCmd extends GWDTTracerCommonCmd {
                 final double[] spacing = ImgUtils.getSpacing(chosenImp);
                 final double avgXYSpacing = (spacing[0] + spacing[1]) / 2.0;
                 final double minRadiusPx = (minSomaRadius > 0) ? minSomaRadius / avgXYSpacing : 0;
-                final double minDistancePx = (minSomaDistance > 0) ? minSomaDistance / avgXYSpacing : 0;
-                final int zSlice = (snt.getImagePlus() != null) ? snt.getImagePlus().getZ() - 1 : -1;
+                final double minDistancePx = (minSomaDistance > 0) ? minSomaDistance / avgXYSpacing
+                        : (minSomaDistance < 0) ? -1 : 0;
+                // The plane chosen in the tuning wizard, otherwise the displayed slice (max projection in Stream mode)
+                final int zSlice = (tunedZSlice != NO_PLANE) ? tunedZSlice
+                        : (snt.getImagePlus() != null) ? snt.getImagePlus().getZ() - 1 : -1;
                 // zSlice < 0 on a 3D image makes detectAllSomas() compute a max-intensity projection
                 // across every Z-plane: on a lazily-loaded Stream-mode volume that means touching the
                 // entire dataset. Only warn here, right before the scan actually happens - not blindly
                 // for every Stream-mode invocation of this command (see SNTUI#runAutotracingOnImage)
-                if (zSlice < 0 && chosenImp.numDimensions() > 2
+                if (zSlice < 0 && snt.isStreamMode() && chosenImp.numDimensions() > 2
                         && !getConfirmationEdtSafe(
                         "Detecting all somata on a streamed volume requires computing a max-intensity "
                                 + "projection across the entire dataset, which can take a long time "
@@ -201,9 +307,9 @@ public abstract class GWDTMultiSomaCommonCmd extends GWDTTracerCommonCmd {
                     resetUI();
                     return;
                 }
-                somas = SomaUtils.detectAllSomas(chosenImp, -1, zSlice, minRadiusPx, minDistancePx);
+                somas = SomaUtils.detectAllSomas(chosenImp, somaThreshold, zSlice, minRadiusPx, minDistancePx);
                 if (somas.isEmpty()) {
-                    error("No somata detected. Try adjusting the min. soma radius.");
+                    error("No somata detected. Try adjusting the soma threshold or the min. soma radius.");
                     return;
                 }
                 SNTUtils.log("Detected " + somas.size() + " soma(s)");
@@ -214,7 +320,7 @@ public abstract class GWDTMultiSomaCommonCmd extends GWDTTracerCommonCmd {
             if (tracer == null) return;
             tracer.setCaliperFraction(caliperFraction);
             tracer.setTracedRegionBuffer(exclusionBuffer);
-            if (seedFromMarkers) {
+            if (fromSeeds || seedFromMarkers) {
                 // Seeds are user-curated: skip the NMS/top-N reduction meant for blind auto-detection.
                 // See SomaUtils.detectSomasAt()
                 tracer.setAutoFilter(false);
@@ -250,5 +356,87 @@ public abstract class GWDTMultiSomaCommonCmd extends GWDTTracerCommonCmd {
         } finally {
             setStatus(null);
         }
+    }
+
+    // The seeds that define somata: the selected ones or, if none is selected, all those visible (i.e., within the
+    // confidence range of the Seeds tab). Selecting rows is thus optional: it only narrows the choice
+    private List<SeedPoint> seedCandidates() {
+        final SeedOverlay overlay = (snt == null) ? null : snt.getSeedOverlay();
+        if (overlay == null || overlay.isEmpty()) return new ArrayList<>();
+        final Set<SeedPoint> selected = overlay.getSelectedSeeds();
+        return (selected.isEmpty()) ? overlay.filtered()
+                : overlay.list().stream().filter(selected::contains).toList();
+    }
+
+    // Describes why the strategy chosen has no input (null if it does)
+    private String strategyProblem() {
+        if (STRAT_SEEDS.equals(somaStrategyChoice)) {
+            final SeedOverlay overlay = snt.getSeedOverlay();
+            if (overlay == null || overlay.isEmpty()) {
+                return "The Seeds strategy requires seeds, but there are none. Create them (e.g., with "
+                        + "Detect Soma(s)... and Output type: Seed point), or choose another strategy.";
+            }
+            if (seedCandidates().isEmpty()) {
+                return "No seeds are visible. Check the confidence range in the Seeds tab, or select some seeds.";
+            }
+        } else if (STRAT_BOOKMARKS.equals(somaStrategyChoice) && getPixelPositionsOfBookmarks(true).isEmpty()) {
+            return (snt.isStreamMode())
+                    ? "No markers found. Place one marker (\"M\" key) per cell in the viewer, then re-run."
+                    : "No bookmarks found. Add one bookmark per cell (Shift+B, or right-click on the "
+                    + "image) in the Bookmarks pane, then re-run.";
+        }
+        return null;
+    }
+
+    /**
+     * Checks that the strategy chosen has input (e.g., that there are seeds if the seeds strategy is chosen). To be
+     * called before closing the prompt: if there is a problem it is reported without closing it, so that the
+     * settings are not lost
+     *
+     * @return true if the command can proceed
+     */
+    protected boolean checkStrategyInput() {
+        final String problem = strategyProblem();
+        if (problem == null) return true;
+        if (ui != null) ui.error(problem);
+        else msg(problem, "Invalid Strategy");
+        return false;
+    }
+
+    // Somata at the selected seeds (all visible seeds if none is selected). Tracing only needs locations: seeds are
+    // used as they are, regardless of the channel they were detected on. Returns null (after reporting it) if
+    // there are no usable seeds
+    private List<SomaUtils.SomaResult> somasFromSeeds(final ImgPlus<?> img) {
+        final List<SeedPoint> candidates = seedCandidates();
+        final String problem = strategyProblem();
+        if (problem != null) {
+            error(problem);
+            return null;
+        }
+        // Seeds are in world coordinates: undo the offset of the data (non-zero in Stream mode) and spacing
+        final double[] spacing = ImgUtils.getSpacing(img);
+        final double[] offset = snt.getWorldOriginOffset();
+        final boolean is3D = img.numDimensions() > 2;
+        final double avgXYSpacing = (spacing[0] + spacing[1]) / 2.0;
+        final List<SomaUtils.SomaResult> somas = new ArrayList<>(candidates.size());
+        for (final SeedPoint seed : candidates) {
+            final long x = Math.round((seed.x - offset[0]) / spacing[0]);
+            final long y = Math.round((seed.y - offset[1]) / spacing[1]);
+            final long z = (is3D) ? Math.round((seed.z - offset[2]) / spacing[2]) : -1;
+            if (x < 0 || y < 0 || x >= img.dimension(0) || y >= img.dimension(1)
+                    || (is3D && (z < 0 || z >= img.dimension(2)))) continue;
+            somas.add(SomaUtils.pointSoma(x, y, (int) z, (seed.radius > 0) ? seed.radius / avgXYSpacing : 0));
+        }
+        if (somas.isEmpty()) {
+            error("None of the " + candidates.size() + " seed(s) lies within the image being traced. "
+                    + "Check that they were created on the same image/region.");
+            return null;
+        }
+        final int nSelected = snt.getSeedOverlay().getSelectedSeeds().size();
+        final String msg = String.format("Tracing from %d seed(s): %s", somas.size(),
+                (nSelected > 0) ? "selected only" : "all visible (none selected)");
+        SNTUtils.log(msg);
+        status(msg, true);
+        return somas;
     }
 }

@@ -139,7 +139,7 @@ public abstract class GWDTTracerCommonCmd extends CommonDynamicCmd {
     @Parameter(required = false, persist = false, visibility = ItemVisibility.MESSAGE)
     private String HEADER2 = "<HTML>&nbsp;<b>Soma/Root Detection";
 
-    @Parameter(required = false, label = "ROI strategy",
+    @Parameter(required = false, label = "ROI strategy", callback = "somaStrategyCallback",
             choices = {SOMA_AUTO, SOMA_ROI_AUTO_EDGE, SOMA_ROI_EDGE, SOMA_ROI_CENTROID, SOMA_ROI_CENTROID_WEIGHTED},
             description = "<HTML>How to determine soma/root location:<dl>" +
                     "<dt><i>" + SOMA_AUTO + "</i></dt>" +
@@ -159,6 +159,33 @@ public abstract class GWDTTracerCommonCmd extends CommonDynamicCmd {
             description = "<HTML>If checked, ROI applies only to its Z-slice.<br>" +
                     "If unchecked, ROI applies to all Z-slices.")
     private boolean roiPlaneOnly;
+
+    // Multi-soma commands only (hidden by all others, see isMultiSoma()). Declared here, and not in the multi-soma
+    // base class, so that they are listed right under the strategy they belong to
+    @Parameter(label = "Soma threshold", min = "-1", style = "format:#.00",
+            description = "<HTML>Auto-detection only: Intensity threshold for soma detection.<br>" +
+                    "-1 = automatic (Otsu's method)")
+    protected double somaThreshold = -1;
+
+    @Parameter(label = "Min. soma radius", min = "0", style = "format:#.00",
+            description = "<HTML>Auto-detection only: Minimum soma radius in <b>spatially calibrated</b> units.<br>" +
+                    "Smaller detections are filtered out as noise.<br>" +
+                    "0 = no filtering (default)")
+    protected double minSomaRadius = 0;
+
+    @Parameter(label = "Min. inter-soma distance", min = "-1", style = "format:#.00",
+            description = "<HTML>Auto-detection only: Minimum distance between soma centers in <b>spatially calibrated</b> units.<br>" +
+                    "Non-maximum suppression removes detections that are<br>" +
+                    "too close together, keeping only the strongest.<br>" +
+                    "0 = auto (2x Min. soma radius, when set) otherwise no filtering<br>" +
+                    "-1 = disabled (no suppression)")
+    protected double minSomaDistance = 0;
+
+    @Parameter(label = "Tune Parameters...", callback = "tuneSomaCallback",
+            description = "<HTML>Auto-detection only: Previews detection on the image being traced, to adjust<br>" +
+                    "<i>Soma threshold</i>, <i>Min. soma radius</i> and <i>Min. inter-soma distance</i> interactively.<br>" +
+                    "Detection then runs on the plane chosen in the preview (otherwise, on the displayed slice)")
+    private Button tuneSomaBtn;
 
     @Parameter(required = false, persist = false, visibility = ItemVisibility.MESSAGE)
     private String HEADER3 = "<HTML><b>Thresholding";
@@ -333,8 +360,36 @@ public abstract class GWDTTracerCommonCmd extends CommonDynamicCmd {
         }
     }
 
+    /**
+     * Whether this command traces multiple cells (and thus exposes the auto-detection settings of somata)
+     *
+     * @return true for multi-soma commands
+     */
+    protected boolean isMultiSoma() {
+        return false;
+    }
+
+    /** Called when the strategy to determine soma/root location changes. Does nothing by default */
+    protected void somaStrategyCallback() {
+        // no-op
+    }
+
+    /** Called when the button to tune the auto-detection of somata is pressed. Does nothing by default */
+    protected void tuneSomaCallback() {
+        // no-op
+    }
+
+    private void resolveMultiSomaInputs() {
+        if (isMultiSoma()) return;
+        resolveInput("somaThreshold");
+        resolveInput("minSomaRadius");
+        resolveInput("minSomaDistance");
+        resolveInput("tuneSomaBtn");
+    }
+
     protected void initForImage() {
         super.init(true);
+        resolveMultiSomaInputs();
         if (!snt.accessToValidImageData()) {
             noValidImgError();
             return;
@@ -379,9 +434,11 @@ public abstract class GWDTTracerCommonCmd extends CommonDynamicCmd {
 
     protected void initForFile() {
         super.init(true);
+        resolveMultiSomaInputs();
         HEADER1 += "(s)";
         resolveInput("imgChoice");
-        resolveInput("HEADER2");
+        if (isMultiSoma()) HEADER2 = "<HTML>&nbsp;<b>Soma Detection"; // only the auto-detection settings remain
+        else resolveInput("HEADER2");
         resolveInput("somaStrategyChoice"); // No active ROI in file mode: always auto-detect
         resolveInput("roiPlaneOnly");
         resolveInput("debugMode"); // debug mode is always enabled to report progress to console
@@ -394,6 +451,9 @@ public abstract class GWDTTracerCommonCmd extends CommonDynamicCmd {
     protected void readPreferences() {
         somaStrategyChoice = prefService.get(getClass(), "somaStrategyChoice", somaStrategyChoice);
         roiPlaneOnly = prefService.getBoolean(getClass(), "roiPlaneOnly", roiPlaneOnly);
+        somaThreshold = prefService.getDouble(getClass(), "somaThreshold", somaThreshold);
+        minSomaRadius = prefService.getDouble(getClass(), "minSomaRadius", minSomaRadius);
+        minSomaDistance = prefService.getDouble(getClass(), "minSomaDistance", minSomaDistance);
         backgroundThreshold = prefService.getDouble(getClass(), "backgroundThreshold", backgroundThreshold);
         scoreMapFilter = prefService.get(getClass(), "scoreMapFilter", scoreMapFilter);
         lengthThreshold = prefService.getDouble(getClass(), "lengthThreshold", lengthThreshold);
@@ -413,6 +473,9 @@ public abstract class GWDTTracerCommonCmd extends CommonDynamicCmd {
     protected void savePreferences() {
         prefService.put(getClass(), "somaStrategyChoice", somaStrategyChoice);
         prefService.put(getClass(), "roiPlaneOnly", roiPlaneOnly);
+        prefService.put(getClass(), "somaThreshold", somaThreshold);
+        prefService.put(getClass(), "minSomaRadius", minSomaRadius);
+        prefService.put(getClass(), "minSomaDistance", minSomaDistance);
         prefService.put(getClass(), "backgroundThreshold", backgroundThreshold);
         prefService.put(getClass(), "scoreMapFilter", scoreMapFilter);
         prefService.put(getClass(), "lengthThreshold", lengthThreshold);
@@ -433,6 +496,9 @@ public abstract class GWDTTracerCommonCmd extends CommonDynamicCmd {
     protected void applyDefaults() {
         somaStrategyChoice = SOMA_AUTO;
         roiPlaneOnly = false;
+        somaThreshold = -1;
+        minSomaRadius = 0;
+        minSomaDistance = 0;
         backgroundThreshold = -1.00;
         scoreMapFilter = SCORE_MAP_TUBENESS;
         lengthThreshold = 5.0;
