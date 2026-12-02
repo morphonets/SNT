@@ -1399,10 +1399,44 @@ public class SNTUI extends JDialog {
 
     /**
      * Selects a region in the active BDV/BVV viewer, materializes it, and opens the prompt for automated tracing of
-     * the resulting image (Stream mode only)
+     * the resulting image (Stream mode only). For intensity images, the user is asked whether the region contains a
+     * single cell or multiple cells
      */
     public void traceRegionInViewer() {
-        materializeRegionInViewer(() -> runAutotracingWizard(true));
+        materializeRegionInViewer(() -> {
+            if (autotracingCmdForImage() == BinaryTracerCmd.class) { // no multi-cell binary tracer
+                runAutotracingWizard(true);
+                return;
+            }
+            final String single = "Single cell";
+            final String multi = "Multiple cells";
+            final String choice = guiUtils.getChoice("How many cells does the region contain?", "Cells in Region",
+                    new String[]{single, multi}, (likelyMultiCell()) ? multi : single);
+            if (choice != null) runAutotracingWithConfig(multi.equals(choice), null, true);
+        });
+    }
+
+    /**
+     * Selects a region in the active BDV/BVV viewer, materializes it, and opens the prompt for automated tracing of
+     * the resulting image, without asking about the number of cells (Stream mode only)
+     *
+     * @param multiCell whether the multi-cell tracer is to be used instead of the single-cell one. Ignored for
+     *                  binary images
+     */
+    public void traceRegionInViewer(final boolean multiCell) {
+        materializeRegionInViewer(() -> {
+            if (autotracingCmdForImage() == BinaryTracerCmd.class) runAutotracingWizard(true);
+            else runAutotracingWithConfig(multiCell, null, true);
+        });
+    }
+
+    // Whether the active crop likely contains several cells: more than one soma seed within it
+    private boolean likelyMultiCell() {
+        final var overlay = plugin.getSeedOverlay();
+        final BoundingBox bounds = plugin.getMaterializedCropWorldBounds();
+        if (overlay == null || bounds == null) return false;
+        return overlay.list().stream().filter(sd -> "soma".equalsIgnoreCase(sd.type) && bounds.contains(sd))
+                .limit(2).count() > 1;
     }
 
     /**
