@@ -4228,11 +4228,11 @@ public class SNTUI extends JDialog {
         menu.add(jmiDetect);
 
         // Interactive: operates on images already loaded in SNT
-        GuiUtils.MenuItems.addSeparator(menu, "Interactive Tracing:", "https://imagej.net/plugins/snt/manual#intensity-image");
-        final JMenuItem jmiGray = new JMenuItem("Intensity Image...");
+        GuiUtils.MenuItems.addSeparator(menu, "Interactive Tracing:", "https://imagej.net/plugins/snt/manual#intensity-image-single-cell");
+        final JMenuItem jmiGray = new JMenuItem("Intensity Image (Single Cell)...");
         jmiGray.setIcon(IconFactory.menuIcon(IconFactory.GLYPH.ROBOT));
         jmiGray.setToolTipText("Runs automated tracing on an image already open (a channel of it, or a secondary image layer)");
-        jmiGray.putClientProperty("cmdFinder-keywords", "grayscale, raw, gwdt");
+        jmiGray.putClientProperty("cmdFinder-keywords", "grayscale, raw, gwdt, single, one");
         jmiGray.addActionListener(e -> runAutotracingOnImage(GWDTTracerCmd.class));
         ScriptRecorder.setRecordingCall(jmiGray, "snt.getUI().runAutotracingWizard()");
         menu.add(jmiGray);
@@ -4285,7 +4285,7 @@ public class SNTUI extends JDialog {
         menu.add(jmiSeeded);
 
         // From File(s): file-based / batch processing
-        GuiUtils.MenuItems.addSeparator(menu, "Batch Processing:", "https://imagej.net/plugins/snt/manual#intensity-image-files");
+        GuiUtils.MenuItems.addSeparator(menu, "Batch Processing:", "https://imagej.net/plugins/snt/manual#intensity-image-files-single-cell");
         final JMenuItem jmiGrayFile = getImportActionMenuItem(ImportAction.AUTO_TRACE_GRAYSCALE_IMAGE);
         jmiGrayFile.setIcon(IconFactory.menuIcon(IconFactory.GLYPH.ROBOT));
         jmiGrayFile.putClientProperty("cmdFinder-keywords", "grayscale, raw, wizard, learn parameters");
@@ -7322,7 +7322,7 @@ public class SNTUI extends JDialog {
         static String getImportActionName(final int type) {
             return switch (type) {
                 case ImportAction.AUTO_TRACE_BINARY_IMAGE -> "Segmented Image File(s)...";
-                case ImportAction.AUTO_TRACE_GRAYSCALE_IMAGE -> "Intensity Image File(s)...";
+                case ImportAction.AUTO_TRACE_GRAYSCALE_IMAGE -> "Intensity Image File(s) (Single Cell)...";
                 case ImportAction.AUTO_TRACE_GRAYSCALE_MULTI -> "Intensity Image File(s) (Multiple Cells)...";
                 case ImportAction.SWC_DIR -> "Directory or Zip of SWCs...";
                 case ImportAction.SWC -> "SWC...";
@@ -7341,7 +7341,7 @@ public class SNTUI extends JDialog {
 
         static int getImportActionType(final String name) {
             return switch (name) {
-                case "Intensity Image File(s)...", "Grayscale Image File(s)..." -> ImportAction.AUTO_TRACE_GRAYSCALE_IMAGE; // 2nd form: backwards compatibility
+                case "Intensity Image File(s) (Single Cell)...", "Intensity Image File(s)...", "Grayscale Image File(s)..." -> ImportAction.AUTO_TRACE_GRAYSCALE_IMAGE; // 2nd form: backwards compatibility
                 case "Intensity Image File(s) (Multiple Cells)...", "Grayscale Image File(s) (Multiple Cells)..." -> ImportAction.AUTO_TRACE_GRAYSCALE_MULTI;
                 case "Segmented Image File(s)..." -> ImportAction.AUTO_TRACE_BINARY_IMAGE;
                 case "Directory or Zip of SWCs...", "Directory of SWCs..." -> ImportAction.SWC_DIR; // 2nd form: backwards compatibility

@@ -1360,7 +1360,7 @@ public class SeedManager extends JPanel {
         menu.add(jmi);
 
         GuiUtils.MenuItems.addSeparator(menu, "Seeds as Endpoints/Tips:", "https://imagej.net/plugins/snt/seeds#seeds-as-endpoints--tips");
-        jmi = new JMenuItem("Intensity Image (Single Cell)...");
+        jmi = new JMenuItem("Intensity Image (Single Cell, Seeds as Tips)...");
         jmi.addActionListener(e -> traceToSeeds());
         jmi.setToolTipText("<HTML>Runs GWDT single-cell auto-tracing <b>toward seeded endpoints</b>.<br>" +
                 "The soma ROI on the canvas (or its auto-detection) is the root;<br>" +
@@ -1368,7 +1368,7 @@ public class SeedManager extends JPanel {
                 "soma to every reachable tip.");
         menu.add(jmi);
 
-        jmi = new JMenuItem("Binary/Skeleton Image (Single Cell)...");
+        jmi = new JMenuItem("Binary/Skeleton Image (Single Cell, Seeds as Tips)...");
         jmi.addActionListener(e -> traceToSeedsOnBinary());
         jmi.setToolTipText("<HTML>Runs skeleton-based single-cell auto-tracing <b>toward seeded endpoints</b>.<br>" +
                 "The soma ROI on the canvas (or its auto-detection) is the root; the full<br>" +
@@ -1378,7 +1378,7 @@ public class SeedManager extends JPanel {
         menu.add(jmi);
 
         GuiUtils.MenuItems.addSeparator(menu, "Seeds as Waypoints / Path Attractors:", "https://imagej.net/plugins/snt/seeds#seeds-as-waypoints--path-attractors");
-        jmi = new JMenuItem("Intensity Image (Single Cell, Constrained)...");
+        jmi = new JMenuItem("Intensity Image (Single Cell, Seeds as Waypoints)...");
         jmi.addActionListener(e -> traceThroughSeeds());
         jmi.setToolTipText("<HTML>Runs GWDT single-cell auto-tracing with <b>seeds as soft<br>" +
                 "path attractors</b>. The soma ROI on the canvas (or its auto-<br>" +
