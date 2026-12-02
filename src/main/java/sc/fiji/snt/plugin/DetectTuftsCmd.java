@@ -185,6 +185,7 @@ public class DetectTuftsCmd extends CommonDynamicCmd {
                             originalNodeValues.put(p, snapshot);
                         }
                         status("Sampling intensities for " + tree.getLabel() + "...", false);
+                        setStatus("Sampling intensities for " + tree.getLabel() + "...");
                         try {
                             new PathProfiler(tree, rai, spacing, snt.getSpacingUnits()).assignValues();
                         } catch (final IllegalArgumentException ex) {
@@ -194,6 +195,7 @@ public class DetectTuftsCmd extends CommonDynamicCmd {
                         }
                     }
                     status("Detecting tufts in " + tree.getLabel() + "...", false);
+                    setStatus("Detecting tufts in " + tree.getLabel() + "...");
                     final TuftDetector detector = new TuftDetector(Math.max(radius, snt.getAverageSeparation()));
                     detector.setWeightByThickness(weightByThickness);
                     detector.setWeightByIntensity(weightByIntensity);
@@ -217,6 +219,7 @@ public class DetectTuftsCmd extends CommonDynamicCmd {
             }
             msg(String.format("%d tuft(s) detected across %s structure(s).", seeds.size(), trees.size()), "Detection Complete");
         } finally {
+            setStatus(null);
             resetUI();
         }
     }

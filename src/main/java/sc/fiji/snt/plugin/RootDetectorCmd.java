@@ -93,6 +93,7 @@ public class RootDetectorCmd extends CommonDynamicCmd {
         }
         try {
             status("Detecting root convergences...", false);
+            setStatus("Detecting root convergences...");
             final RootDetector detector = new RootDetector(Math.max(radius, snt.getAverageSeparation()));
             detector.setWeightByThickness(weightByThickness);
             detector.setPercentileClip(percentileClip);
@@ -105,6 +106,7 @@ public class RootDetectorCmd extends CommonDynamicCmd {
             msg(String.format("%d root convergence candidate(s) detected across %d structure(s).", seeds.size(),
                     trees.size()), "Detection Complete");
         } finally {
+            setStatus(null);
             resetUI();
         }
     }

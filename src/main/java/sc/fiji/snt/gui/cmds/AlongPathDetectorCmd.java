@@ -299,7 +299,9 @@ public class AlongPathDetectorCmd extends CommonDynamicCmd {
             }
         }
         try {
+            setStatus("Detecting swellings...");
             final List<Detection> results = AlongPathDetector.detect(pathsToProcess, intensityImg, cfg);
+            setStatus(null);
 
             if (results.isEmpty()) {
                 error("No swellings detected with current parameters.");
@@ -385,6 +387,7 @@ public class AlongPathDetectorCmd extends CommonDynamicCmd {
                 rm.runCommand("show all");
             }
         } finally {
+            setStatus(null);
             // Restore each Path's original canvasOffset/spacing only now that all output (bookmarks/
             // ROIs) has been built from the live-offset-stamped state above
             if (snt != null) {

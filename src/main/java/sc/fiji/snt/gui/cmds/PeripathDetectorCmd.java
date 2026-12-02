@@ -312,7 +312,9 @@ public class PeripathDetectorCmd extends CommonDynamicCmd {
             p.setSpacing(liveCal);
         }
         try {
+            setStatus("Detecting maxima...");
             final List<Detection> results = PeripathDetector.detect(pathsToProcess, detectionImg, cfg);
+            setStatus(null);
 
             if (results.isEmpty()) {
                 error("No maxima detected with current parameters.");
@@ -404,6 +406,7 @@ public class PeripathDetectorCmd extends CommonDynamicCmd {
                 rm.runCommand("show all");
             }
         } finally {
+            setStatus(null);
             // Restore each Path's original canvasOffset/spacing only now that all output (bookmarks/
             // ROIs) has been built from the live-offset-stamped state above
             int i = 0;
