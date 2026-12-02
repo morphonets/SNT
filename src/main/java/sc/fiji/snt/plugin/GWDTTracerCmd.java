@@ -97,6 +97,7 @@ public class GWDTTracerCmd extends GWDTTracerCommonCmd implements Interactive {
 
     @SuppressWarnings("unused")
     private void runTrace() {
+        if (!checkStrategyInput()) return; // prompt stays open
         disposeLearnDialog();
         final JDialog prompt = getPrompt();
         if (prompt != null) prompt.dispose();

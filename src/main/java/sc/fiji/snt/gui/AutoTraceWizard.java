@@ -82,7 +82,7 @@ public final class AutoTraceWizard {
             if (!st.choiceDefaulted) {
                 // Several disconnected trees suggest that several cells are of interest
                 st.choiceDefaulted = true;
-                st.multiCell = snt.getPathAndFillManager().getTrees().size() > 1;
+                st.multiCell = snt.getPathAndFillManager().getTrees().size() > 1 || hasSomaSeeds(snt);
                 data.select(st.multiCell ? 1 : 0);
             }
             describeData(snt, data, st);
@@ -143,10 +143,12 @@ public final class AutoTraceWizard {
 
         // Step 5: prompt
         final Step trace = new Step("Auto-trace");
-        trace.onEnter(w -> trace.body(promptText(snt, st)));
-        trace.footer("What happens next?", "Traced paths are listed in Path Manager, where they can be inspected, "
-                + "filtered, merged, renamed, or deleted. If results are not satisfactory, add or correct example "
-                + "paths and press <i>Learn Parameters</i> in the prompt, then trace again.");
+        trace.onEnter(w -> {
+            trace.body(promptText(snt, st));
+            trace.footer("What happens next?", "Traced paths are listed in Path Manager, where they can be inspected, "
+                    + "filtered, merged, renamed, or deleted. If results are not satisfactory, add or correct example "
+                    + "paths and press <i>" + learnLabel(snt, st) + "</i> in the prompt, then trace again.");
+        });
         trace.finish("Finish & Open Auto-Trace Prompt...", IconFactory.GLYPH.ROBOT, w -> {
             final boolean crop = st.cropFromWizard && snt.isMaterializedCrop();
             if (st.binary || st.trained == null) ui.runAutotracingWizard(crop);
@@ -279,9 +281,25 @@ public final class AutoTraceWizard {
             return sb.toString();
         }
         sb.append("The prompt opens the ").append(st.multiCell ? "multi-cell" : "single-cell")
-                .append(" tracer, pre-populated with the learned values. Press <i>Learn Parameters...</i> in it ")
-                .append("to assess them, and <i>Run</i> to trace.");
+                .append(" tracer, pre-populated with the learned values. Press <i>")
+                .append(learnLabel(snt, st))
+                .append("</i> in it to assess them, and <i>Run</i> to trace.");
+        sb.append("<br><br>Use <i>Soma source</i> in the prompt to ")
+                .append(st.multiCell ? "auto-detect somata, or to use seeds or bookmarks as soma locations"
+                        : "auto-detect the soma, or to use a ROI, a seed, or a bookmark as its location")
+                .append(". Seeds can be detected beforehand with <i>Guided Feature Detection...</i>");
         return sb.toString();
+    }
+
+    // Mirrors GWDTTracerCommonCmd#somaWizardAvailable(): only multi-cell prompts of non-streamed data have the menu
+    private static String learnLabel(final SNT snt, final State st) {
+        return (st.multiCell && !snt.isStreamMode()) ? "Interactive Setup &gt; Neurite Detection..."
+                : "Learn Parameters...";
+    }
+
+    private static boolean hasSomaSeeds(final SNT snt) {
+        final var overlay = snt.getSeedOverlay();
+        return overlay != null && overlay.list().stream().anyMatch(sd -> "soma".equalsIgnoreCase(sd.type));
     }
 
     private static void describeData(final SNT snt, final Step step, final State st) {

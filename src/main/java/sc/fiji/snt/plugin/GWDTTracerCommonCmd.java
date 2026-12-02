@@ -43,6 +43,8 @@ import sc.fiji.snt.SNTUI;
 import sc.fiji.snt.SNTUtils;
 import sc.fiji.snt.Tree;
 import sc.fiji.snt.analysis.RoiConverter;
+import sc.fiji.snt.seed.SeedOverlay;
+import sc.fiji.snt.seed.SeedPoint;
 import sc.fiji.snt.gui.cmds.CommonDynamicCmd;
 import sc.fiji.snt.gui.cmds.AutoTraceConfigDialog;
 import sc.fiji.snt.tracing.auto.AbstractGWDTTracer;
@@ -82,16 +84,21 @@ import java.util.function.Predicate;
  */
 public abstract class GWDTTracerCommonCmd extends CommonDynamicCmd {
 
-    protected static final String SOMA_AUTO = "None. Use auto-detection";
-    protected static final String SOMA_ROI_AUTO_EDGE = "None. Auto-detect soma: One tree per primary neurite";
-    private static final String SOMA_ROI_EDGE = "Area ROI around soma: One tree per primary neurite";
-    private static final String SOMA_ROI_CENTROID = "Single tree rooted at ROI centroid";
-    private static final String SOMA_ROI_CENTROID_WEIGHTED = "Single tree rooted at ROI weighted centroid";
+    static { net.imagej.patcher.LegacyInjector.preinit(); } // required for _every_ class that imports ij. classes
+
+    protected static final String SOMA_AUTO = "Auto-detect soma: single tree";
+    protected static final String SOMA_ROI_AUTO_EDGE = "Auto-detect soma: one tree per primary neurite";
+    private static final String SOMA_ROI_EDGE = "Area ROI: one tree per primary neurite";
+    private static final String SOMA_ROI_CENTROID = "ROI centroid: single tree";
+    private static final String SOMA_ROI_CENTROID_WEIGHTED = "ROI weighted centroid: single tree";
     /**
-     * Stream-mode-only strategy: seeds detection from BDV/BVV marker(s) ({@code M} key), since Stream mode
-     * has no Roi support. Only offered when {@code snt.isStreamMode()}; see {@link #initForImage()}
+     * Soma at the single selected bookmark (BDV/BVV marker, {@code M} key, in Stream mode): point only, like
+     * {@link #SOMA_SEEDS}
      */
-    protected static final String SOMA_BOOKMARK = "Selected Bookmarks/markers define somata";
+    protected static final String SOMA_BOOKMARK = "Selected bookmark/marker: single tree";
+
+    /** Seeds-based strategy: the selected seed defines the soma location (as a point) */
+    protected static final String SOMA_SEEDS = "Selected seed: single tree";
 
 
     // Image choice constants
@@ -139,30 +146,36 @@ public abstract class GWDTTracerCommonCmd extends CommonDynamicCmd {
     @Parameter(required = false, persist = false, visibility = ItemVisibility.MESSAGE)
     private String HEADER2 = "<HTML>&nbsp;<b>Soma/Root Detection";
 
-    @Parameter(required = false, label = "ROI strategy", callback = "somaStrategyCallback",
-            choices = {SOMA_AUTO, SOMA_ROI_AUTO_EDGE, SOMA_ROI_EDGE, SOMA_ROI_CENTROID, SOMA_ROI_CENTROID_WEIGHTED},
+    @Parameter(required = false, label = "Soma source", callback = "somaStrategyCallback",
+            choices = {SOMA_AUTO, SOMA_ROI_AUTO_EDGE, SOMA_ROI_EDGE, SOMA_ROI_CENTROID, SOMA_ROI_CENTROID_WEIGHTED,
+                    SOMA_SEEDS, SOMA_BOOKMARK},
             description = "<HTML>How to determine soma/root location:<dl>" +
                     "<dt><i>" + SOMA_AUTO + "</i></dt>" +
-                    "<dd>Auto-detect soma. <b>Single tree</b> rooted at detected centroid. Ignores any ROIs</dd>" +
+                    "<dd>Soma detected in the image (thickest/brightest region). Ignores any ROIs, seeds and bookmarks</dd>" +
                     "<dt><i>" + SOMA_ROI_AUTO_EDGE + "</i></dt>" +
-                    "<dd>Auto-detect soma contour. <b>Separate trees</b> for each neurite exiting the detected soma. No ROI needed</dd>" +
+                    "<dd>Soma contour detected in the image. Separate trees for each neurite exiting it. No ROI needed</dd>" +
                     "<dt><i>" + SOMA_ROI_EDGE + "</i></dt>" +
-                    "<dd>Area ROI delineates soma. <b>Separate trees</b> created for each exiting neurite</dd>" +
+                    "<dd>An area ROI delineates the soma. Separate trees for each neurite exiting it</dd>" +
                     "<dt><i>" + SOMA_ROI_CENTROID + "</i></dt>" +
-                    "<dd>ROI marks soma location. <b>Single tree</b> rooted at ROI centroid</dd>" +
+                    "<dd>A ROI marks the soma. Single tree rooted at the ROI centroid</dd>" +
                     "<dt><i>" + SOMA_ROI_CENTROID_WEIGHTED + "</i></dt>" +
-                    "<dd>As above but uses intensity-weighted centroid of traced soma nodes</dd>" +
+                    "<dd>As above, but at the intensity-weighted centroid of the traced soma nodes</dd>" +
+                    "<dt><i>" + SOMA_SEEDS + "</i></dt>" +
+                    "<dd>The selected seed (Seeds tab) marks the soma. Single tree rooted at the seed, which may " +
+                    "have been detected on another channel (e.g., DAPI)</dd>" +
+                    "<dt><i>" + SOMA_BOOKMARK + "</i></dt>" +
+                    "<dd>The selected bookmark (Bookmarks pane) marks the soma. Single tree rooted at the bookmark</dd>" +
                     "</dl>")
     protected String somaStrategyChoice;
 
-    @Parameter(label = "Active plane only",
-            description = "<HTML>If checked, ROI applies only to its Z-slice.<br>" +
-                    "If unchecked, ROI applies to all Z-slices.")
-    private boolean roiPlaneOnly;
-
-    // Multi-soma commands only: reports on the input of the strategy chosen (see somaStrategyCallback())
+    // Reports on the input of the soma source chosen (see somaStrategyCallback())
     @Parameter(required = false, persist = false, visibility = ItemVisibility.MESSAGE)
     private String somaStatusMsg = " ";
+
+    @Parameter(label = "Restrict ROI to active plane",
+            description = "<HTML>ROI-based soma sources only: if checked, the ROI applies only to its Z-slice.<br>" +
+                    "If unchecked, it applies to all Z-slices.")
+    private boolean roiPlaneOnly;
 
     // Multi-soma commands only (hidden by all others, see isMultiSoma()). Declared here, and not in the multi-soma
     // base class, so that they are listed right under the strategy they belong to. Also hidden when they can be
@@ -420,9 +433,73 @@ public abstract class GWDTTracerCommonCmd extends CommonDynamicCmd {
         // no-op
     }
 
-    /** Called when the strategy to determine soma/root location changes. Does nothing by default */
+    /** Called when the source of the soma/root location changes. Reports on the input of single-cell commands */
     protected void somaStrategyCallback() {
-        // no-op
+        if (!isMultiSoma()) updateSomaSourceStatus(false); // called from a widget callback: no need to refresh
+    }
+
+    // Reports on the input of the soma source chosen (single-cell commands): ROIs, seeds or bookmarks/markers
+    private void updateSomaSourceStatus(final boolean refresh) {
+        if (snt == null || somaStrategyChoice == null) return;
+        final String info = SNTColor.colorToString(GuiUtils.Colors.infoColor());
+        final String err = SNTColor.colorToString(GuiUtils.Colors.errorColor());
+        final String noun = (snt.isStreamMode()) ? "marker" : "bookmark";
+        String color = info;
+        final String txt;
+        switch (somaStrategyChoice) {
+            case SOMA_SEEDS -> {
+                final SeedOverlay overlay = snt.getSeedOverlay();
+                final int n = seedCandidates().size();
+                final boolean selected = overlay != null && !overlay.getSelectedSeeds().isEmpty();
+                if (overlay == null || overlay.isEmpty()) {
+                    color = err;
+                    txt = "No seeds available";
+                } else if (n == 0) {
+                    color = err;
+                    txt = "No visible seeds (check confidence range or select a seed)";
+                } else if (n > 1) {
+                    color = err;
+                    txt = n + " seeds " + ((selected) ? "selected" : "visible") + ": select a single seed";
+                } else {
+                    txt = "1 seed will be used";
+                }
+            }
+            case SOMA_BOOKMARK -> {
+                final int n = getPixelPositionsOfBookmarks(true).size();
+                final int total = getPixelPositionsOfBookmarks(false).size();
+                if (n == 0) {
+                    color = err;
+                    txt = "No " + noun + "s available";
+                } else if (n > 1) {
+                    color = err;
+                    txt = n + " " + noun + "s " + ((n < total) ? "selected" : "available") + ": select a single one";
+                } else {
+                    txt = "1 " + noun + " will be used";
+                }
+            }
+            case SOMA_ROI_EDGE -> {
+                final Roi roi = getRoiFromSNT();
+                if (roi == null) {
+                    color = err;
+                    txt = "No ROI available on the image";
+                } else if (!roi.isArea()) {
+                    color = err;
+                    txt = "The ROI is not an area ROI";
+                } else {
+                    txt = "Area ROI found";
+                }
+            }
+            case SOMA_ROI_CENTROID, SOMA_ROI_CENTROID_WEIGHTED -> {
+                if (getRoiFromSNT() == null) {
+                    color = err;
+                    txt = "No ROI available on the image";
+                } else {
+                    txt = "ROI found";
+                }
+            }
+            default -> txt = ""; // auto-detection: no notification needed
+        }
+        setSomaStatus("<HTML><font color='" + color + "'>" + txt + "</font>", refresh);
     }
 
     /**
@@ -446,7 +523,6 @@ public abstract class GWDTTracerCommonCmd extends CommonDynamicCmd {
 
     private void resolveMultiSomaInputs() {
         if (!isMultiSoma()) {
-            resolveInput("somaStatusMsg");
             resolveInput("HEADER_TERRITORY");
             resolveInput("caliperFraction");
             resolveInput("exclusionBuffer");
@@ -474,30 +550,34 @@ public abstract class GWDTTracerCommonCmd extends CommonDynamicCmd {
         imgChoiceItem.setChoices(choices);
         imgChoice = choices.getFirst();
         // In Stream mode there is no ij.gui.Roi support (no canvas to draw one on)
-        if (snt.isStreamMode()) {
-            final MutableModuleItem<String> strategyItem = getInfo().getMutableInput("somaStrategyChoice", String.class);
-            if (strategyItem != null) {
-                strategyItem.setLabel("Defined positions");
-                strategyItem.setChoices(List.of(SOMA_AUTO, SOMA_BOOKMARK));
+        final MutableModuleItem<String> strategyItem = getInfo().getMutableInput("somaStrategyChoice", String.class);
+        if (strategyItem != null) {
+            strategyItem.setLabel("Soma source");
+            if (snt.isStreamMode()) {
+                strategyItem.setChoices(List.of(SOMA_AUTO, SOMA_SEEDS, SOMA_BOOKMARK));
                 strategyItem.setDescription("<HTML>How to determine soma/root location:<dl>" +
-                                "<dt><i>" + SOMA_AUTO + "</i></dt>" +
-                                "<dd>Auto-detect soma. <b>Single tree</b> rooted at detected centroid. Ignores any markers</dd>" +
-                                "<dt><i>" + SOMA_BOOKMARK + "</i></dt>" +
-                                "<dd>The <b>selected</b> entry in the markers table defines the soma location. <b>Single tree</b> rooted at the marker's position</dd>" +
-                                "</dl>");
-                if (!SOMA_AUTO.equals(somaStrategyChoice) && !SOMA_BOOKMARK.equals(somaStrategyChoice)) {
-                    somaStrategyChoice = SOMA_AUTO;
-                }
+                        "<dt><i>" + SOMA_AUTO + "</i></dt>" +
+                        "<dd>Soma detected in the image (thickest/brightest region). Ignores any seeds and markers</dd>" +
+                        "<dt><i>" + SOMA_SEEDS + "</i></dt>" +
+                        "<dd>The selected seed (Seeds tab) marks the soma. Single tree rooted at the seed</dd>" +
+                        "<dt><i>" + SOMA_BOOKMARK + "</i></dt>" +
+                        "<dd>The selected marker marks the soma. Single tree rooted at the marker</dd>" +
+                        "</dl>");
             }
         }
         debugMode = SNTUtils.isDebugMode();
         readPreferences();
+        if (snt.isStreamMode()) resolveInput("roiPlaneOnly"); // no ROIs
+        if (strategyItem != null && !strategyItem.getChoices().contains(somaStrategyChoice))
+            somaStrategyChoice = SOMA_AUTO; // e.g., choice saved by an earlier version
+        if (!isMultiSoma()) updateSomaSourceStatus(false);
         if (learnedConfig != null) {
             applyConfig(learnedConfig, RECOMMENDED_ROWS::contains);
             setNeuriteMessage("<HTML><font color='" + SNTColor.colorToString(GuiUtils.Colors.infoColor())
                     + "'>Parameters were learned from example paths. Press <i>Run</i> to trace.<br>"
                     + "If results are not satisfactory, adjust the example paths, press<br>"
-                    + "<i>Learn Parameters...</i>, and trace again.</font>");
+                    + "<i>" + (somaWizardAvailable() ? SETUP_LABEL.replace("...", "") + " &gt; Neurite Detection..."
+                    : LEARN_LABEL) + "</i>, and trace again.</font>");
         } else {
             suggestLearningIfPathsExist();
         }
@@ -511,6 +591,7 @@ public abstract class GWDTTracerCommonCmd extends CommonDynamicCmd {
         if (isMultiSoma()) HEADER2 = "<HTML>&nbsp;<b>Soma Detection"; // only the auto-detection settings remain
         else resolveInput("HEADER2");
         resolveInput("somaStrategyChoice"); // No active ROI in file mode: always auto-detect
+        if (!isMultiSoma()) resolveInput("somaStatusMsg");
         resolveInput("roiPlaneOnly");
         resolveInput("debugMode"); // debug mode is always enabled to report progress to console
         resolveInput("learnFromSelectedPathsBtn"); // not offered in file mode (as before)
@@ -670,13 +751,21 @@ public abstract class GWDTTracerCommonCmd extends CommonDynamicCmd {
             final double[] seedPhysical;
             final String errorMsg;
             detectedSoma = null;
-            if (SOMA_BOOKMARK.equals(somaStrategyChoice)) {
-                // Stream-mode-only: seed from the viewer's marker manager instead of a Roi
-                setStatus("Detecting soma at marker...");
-                detectedSoma = detectSomaAtMarker(chosenImp);
+            if (SOMA_SEEDS.equals(somaStrategyChoice)) {
+                setStatus("Reading seed...");
+                detectedSoma = somaAtSeed(chosenImp);
                 seedPhysical = seedPhysicalFromDetectedSoma(tracer, detectedSoma);
-                errorMsg = "Could not detect a soma at the marker location. Place exactly one marker " +
-                        "(\"M\" key) over a bright soma in the viewer, or re-run with a different strategy.";
+                errorMsg = "Could not locate the soma from the seed. Select exactly one seed (within the image) " +
+                        "in the Seeds tab, or choose another soma source.";
+            } else if (SOMA_BOOKMARK.equals(somaStrategyChoice)) {
+                setStatus("Reading bookmark...");
+                detectedSoma = somaAtMarker(chosenImp);
+                seedPhysical = seedPhysicalFromDetectedSoma(tracer, detectedSoma);
+                errorMsg = (snt.isStreamMode())
+                        ? "Could not locate the soma from the marker. Place exactly one marker (\"M\" key) "
+                        + "within the image, or choose another soma source."
+                        : "Could not locate the soma from the bookmark. Select exactly one bookmark within the "
+                        + "image, or choose another soma source.";
             } else {
                 final int seedStrategy = parseRoiStrategy();
                 if (seedStrategy == GWDTTracer.ROI_UNSET) {
@@ -842,11 +931,11 @@ public abstract class GWDTTracerCommonCmd extends CommonDynamicCmd {
             return;
         }
         final javax.swing.JPopupMenu menu = new javax.swing.JPopupMenu();
-        final javax.swing.JMenuItem neurites = new javax.swing.JMenuItem("Neurite Parameters...");
+        addSomaSetupItem(menu);
+        final javax.swing.JMenuItem neurites = new javax.swing.JMenuItem("Neurite Detection...");
         neurites.setToolTipText(LEARN_DESCRIPTION);
         neurites.addActionListener(e -> learnFromSelectedPaths(this::setNeuriteMessage));
         menu.add(neurites);
-        addSomaSetupItem(menu);
         javax.swing.SwingUtilities.invokeLater(() -> {
             final java.awt.PointerInfo info = java.awt.MouseInfo.getPointerInfo();
             final java.awt.Component invoker = prompt.getRootPane();
@@ -1103,7 +1192,7 @@ public abstract class GWDTTracerCommonCmd extends CommonDynamicCmd {
     private void applySelectedConfig(final AutoTraceConfigDialog dialog, final AutoTraceConfig config,
                                      final Consumer<String> message) {
         final List<String> applied = applyConfig(config, dialog::isSelected);
-        message.accept("<HTML><font color='" + SNTColor.colorToString(GuiUtils.Colors.infoColor()) + "'>"
+        message.accept("<HTML><div WIDTH=500><font color='" + SNTColor.colorToString(GuiUtils.Colors.infoColor()) + "'>"
                 + ((applied.isEmpty()) ? "No parameters applied." : "Learned: " + String.join(", ", applied) + ".")
                 + "</font>");
         SNTUtils.log("AutoTraceConfig: applied selected parameters to dialog");
@@ -1284,22 +1373,109 @@ public abstract class GWDTTracerCommonCmd extends CommonDynamicCmd {
         return SomaUtils.detectSoma(img);
     }
 
+    // The seeds that define somata: the selected ones or, if none is selected, all those visible (i.e., within the
+    // confidence range of the Seeds tab). Selecting rows is thus optional: it only narrows the choice
+    protected List<SeedPoint> seedCandidates() {
+        final SeedOverlay overlay = (snt == null) ? null : snt.getSeedOverlay();
+        if (overlay == null || overlay.isEmpty()) return new ArrayList<>();
+        final Set<SeedPoint> selected = overlay.getSelectedSeeds();
+        return (selected.isEmpty()) ? overlay.filtered()
+                : overlay.list().stream().filter(selected::contains).toList();
+    }
+
     /**
-     * Characterizes the soma at the single marker placed in the tethered BVV/BDV viewer (see
-     * {@link #getPixelPositionsOfBookmarks(boolean)}). Requires exactly one marker; returns {@code null}
-     * (rather than guessing, e.g. "use the first one") if zero or more than one are present, so
-     * the caller's generic "could not detect a soma" error message stays accurate.
+     * Somata at the location of seeds. Tracing only needs locations: seeds are used as they are, regardless of the
+     * channel they were detected on. Seeds outside the image are skipped
+     *
+     * @param img   the image being traced
+     * @param seeds the seeds (world coordinates)
+     * @return the somata (with no contour), at most one per seed
+     */
+    protected List<SomaUtils.SomaResult> seedsToSomas(final ImgPlus<?> img, final List<SeedPoint> seeds) {
+        // Seeds are in world coordinates: undo the offset of the data (non-zero in Stream mode) and spacing
+        final double[] spacing = ImgUtils.getSpacing(img);
+        final double[] offset = snt.getWorldOriginOffset();
+        final boolean is3D = img.numDimensions() > 2;
+        final double avgXYSpacing = (spacing[0] + spacing[1]) / 2.0;
+        final List<SomaUtils.SomaResult> somas = new ArrayList<>(seeds.size());
+        for (final SeedPoint seed : seeds) {
+            final long x = Math.round((seed.x - offset[0]) / spacing[0]);
+            final long y = Math.round((seed.y - offset[1]) / spacing[1]);
+            final long z = (is3D) ? Math.round((seed.z - offset[2]) / spacing[2]) : -1;
+            if (x < 0 || y < 0 || x >= img.dimension(0) || y >= img.dimension(1)
+                    || (is3D && (z < 0 || z >= img.dimension(2)))) continue;
+            somas.add(SomaUtils.pointSoma(x, y, (int) z, (seed.radius > 0) ? seed.radius / avgXYSpacing : 0));
+        }
+        return somas;
+    }
+
+    // The soma at the only seed available (null if there is none, or more than one)
+    private SomaUtils.SomaResult somaAtSeed(final ImgPlus<?> img) {
+        final List<SeedPoint> candidates = seedCandidates();
+        if (candidates.size() != 1) return null;
+        final List<SomaUtils.SomaResult> somas = seedsToSomas(img, candidates);
+        return (somas.isEmpty()) ? null : somas.getFirst();
+    }
+
+    // Describes why the soma source chosen (single-cell commands) cannot be used (null if it can)
+    private String singleSomaProblem() {
+        if (snt == null) return null;
+        if (SOMA_SEEDS.equals(somaStrategyChoice)) {
+            final SeedOverlay overlay = snt.getSeedOverlay();
+            if (overlay == null || overlay.isEmpty()) {
+                return "This soma source requires a seed, but there are none. Create one (e.g., with "
+                        + "Detect Soma(s)... and Output type: Seed point), or choose another soma source.";
+            }
+            final int n = seedCandidates().size();
+            if (n != 1) {
+                return (n == 0) ? "No seeds are visible. Check the confidence range in the Seeds tab, or select a seed."
+                        : "Exactly one seed is required, but " + n + " are selected or visible. Select a single seed in "
+                        + "the Seeds tab.";
+            }
+        } else if (SOMA_BOOKMARK.equals(somaStrategyChoice)) {
+            final int n = getPixelPositionsOfBookmarks(true).size();
+            if (n != 1) {
+                return (n == 0)
+                        ? ((snt.isStreamMode()) ? "No markers found. Place one marker (\"M\" key) over the soma."
+                        : "No bookmarks found. Add one over the soma (Shift+B, or right-click on the image).")
+                        : "Exactly one bookmark/marker is required, but " + n + " are selected. Select a single entry.";
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Checks that the soma source chosen has valid input (e.g., that a single seed exists if seeds are the source). To
+     * be called before closing the prompt: if there is a problem it is reported without closing it, so that the
+     * settings are not lost
+     *
+     * @return true if the command can proceed
+     */
+    protected boolean checkStrategyInput() {
+        final String problem = singleSomaProblem();
+        if (problem == null) return true;
+        if (ui != null) ui.error(problem);
+        else msg(problem, "Invalid Soma Source");
+        return false;
+    }
+
+    /**
+     * The soma at the single bookmark/marker (see {@link #getPixelPositionsOfBookmarks(boolean)}), as a point: like
+     * seeds, only its location is used. Requires exactly one bookmark/marker, and returns {@code null} (rather than
+     * guessing, e.g. "use the first one") if zero or more than one are present, or if it lies outside the image
      *
      * @param img the image being traced
-     * @return the detected soma, or {@code null} if there isn't exactly one marker, or
-     *         detection at that marker's location failed (e.g. it sits in the background)
+     * @return the soma, or {@code null} if there isn't exactly one bookmark/marker within the image
      */
-    private SomaUtils.SomaResult detectSomaAtMarker(final ImgPlus<?> img) {
-        final List<long[]> seeds = getPixelPositionsOfBookmarks(true);
-        if (seeds.size() != 1) return null;
-        final long[] seed = seeds.getFirst();
-        final int zSlice = (seed.length > 2 && seed[2] >= 0) ? (int) seed[2] : -1;
-        return SomaUtils.detectSomaAt(img, seed[0], seed[1], -1, zSlice);
+    private SomaUtils.SomaResult somaAtMarker(final ImgPlus<?> img) {
+        final List<long[]> positions = getPixelPositionsOfBookmarks(true);
+        if (positions.size() != 1) return null;
+        final long[] p = positions.getFirst();
+        final boolean is3D = img.numDimensions() > 2;
+        final long z = (is3D && p.length > 2) ? p[2] : -1;
+        if (p[0] < 0 || p[1] < 0 || p[0] >= img.dimension(0) || p[1] >= img.dimension(1)
+                || (is3D && (z < 0 || z >= img.dimension(2)))) return null;
+        return SomaUtils.pointSoma(p[0], p[1], (int) z, 0);
     }
 
     /**
@@ -1317,7 +1493,7 @@ public abstract class GWDTTracerCommonCmd extends CommonDynamicCmd {
         // Use the detected contour as a soma ROI for rooting.
         // ROI_AUTO_EDGE/ROI_MARKER: one tree per neurite; ROI_UNSET: single tree at centroid
         if (detected.hasContour()) {
-            final int autoRoiStrategy = (SOMA_ROI_AUTO_EDGE.equals(somaStrategyChoice) || SOMA_BOOKMARK.equals(somaStrategyChoice))
+            final int autoRoiStrategy = (SOMA_ROI_AUTO_EDGE.equals(somaStrategyChoice))
                     ? GWDTTracer.ROI_EDGE : GWDTTracer.ROI_CENTROID;
             final Roi somaRoi = detected.createContourRoi();
             if (detected.zSlice() >= 0) somaRoi.setPosition(detected.zSlice() + 1);

@@ -25,7 +25,6 @@ package sc.fiji.snt.plugin;
 import ij.ImagePlus;
 import net.imagej.ImgPlus;
 import org.scijava.module.MutableModuleItem;
-import org.scijava.plugin.Parameter;
 import org.scijava.widget.Button;
 import sc.fiji.snt.SNTUtils;
 import sc.fiji.snt.Tree;
@@ -43,9 +42,7 @@ import java.awt.EventQueue;
 import java.awt.SecondaryLoop;
 import java.awt.Toolkit;
 import java.awt.Window;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 
 /**
@@ -107,8 +104,6 @@ public abstract class GWDTMultiSomaCommonCmd extends GWDTTracerCommonCmd {
         }
         if (isFileMode()) {
             somaStrategyChoice = STRAT_AUTO; // no seeds, bookmarks or markers
-        } else if (SOMA_BOOKMARK.equals(somaStrategyChoice)) {
-            somaStrategyChoice = STRAT_BOOKMARKS; // choice saved by earlier versions
         } else if (somaStrategyChoice == null || !choices.contains(somaStrategyChoice)) {
             somaStrategyChoice = STRAT_AUTO;
         } else if (STRAT_AUTO.equals(somaStrategyChoice) && hasSomaSeeds()) {
@@ -123,7 +118,7 @@ public abstract class GWDTMultiSomaCommonCmd extends GWDTTracerCommonCmd {
             if (setupItem != null) {
                 setupItem.setLabel(SETUP_LABEL);
                 setupItem.setDescription("<HTML>Opens a menu of wizards that set the parameters of this prompt:<br>" +
-                        "<i>Neurite Parameters...</i>: learned from example paths<br>" +
+                        "<i>Neurite Detection...</i>: learned from example paths<br>" +
                         "<i>Soma Detection...</i>: previewed on the image being traced");
             }
         }
@@ -184,7 +179,8 @@ public abstract class GWDTMultiSomaCommonCmd extends GWDTTracerCommonCmd {
             txt = "Soma detection: " + somaSummary() + ((tunedZSlice == NO_PLANE) ? "" : ", "
                     + ((tunedZSlice < 0) ? "max projection" : "slice " + (tunedZSlice + 1)));
         }
-        setSomaStatus("<HTML><font color='" + color + "'>" + txt + "</font>", refresh);
+        final String constrain = (txt.length() > 100) ? "<div WIDTH=500>" : "";
+        setSomaStatus("<HTML>" + constrain + "<font color='" + color + "'>" + txt + "</font>", refresh);
     }
 
     private String somaSummary() {
@@ -406,16 +402,6 @@ public abstract class GWDTMultiSomaCommonCmd extends GWDTTracerCommonCmd {
         }
     }
 
-    // The seeds that define somata: the selected ones or, if none is selected, all those visible (i.e., within the
-    // confidence range of the Seeds tab). Selecting rows is thus optional: it only narrows the choice
-    private List<SeedPoint> seedCandidates() {
-        final SeedOverlay overlay = (snt == null) ? null : snt.getSeedOverlay();
-        if (overlay == null || overlay.isEmpty()) return new ArrayList<>();
-        final Set<SeedPoint> selected = overlay.getSelectedSeeds();
-        return (selected.isEmpty()) ? overlay.filtered()
-                : overlay.list().stream().filter(selected::contains).toList();
-    }
-
     // Describes why the strategy chosen has no input (null if it does)
     private String strategyProblem() {
         if (STRAT_SEEDS.equals(somaStrategyChoice)) {
@@ -443,6 +429,7 @@ public abstract class GWDTMultiSomaCommonCmd extends GWDTTracerCommonCmd {
      *
      * @return true if the command can proceed
      */
+    @Override
     protected boolean checkStrategyInput() {
         final String problem = strategyProblem();
         if (problem == null) return true;
@@ -461,20 +448,7 @@ public abstract class GWDTMultiSomaCommonCmd extends GWDTTracerCommonCmd {
             error(problem);
             return null;
         }
-        // Seeds are in world coordinates: undo the offset of the data (non-zero in Stream mode) and spacing
-        final double[] spacing = ImgUtils.getSpacing(img);
-        final double[] offset = snt.getWorldOriginOffset();
-        final boolean is3D = img.numDimensions() > 2;
-        final double avgXYSpacing = (spacing[0] + spacing[1]) / 2.0;
-        final List<SomaUtils.SomaResult> somas = new ArrayList<>(candidates.size());
-        for (final SeedPoint seed : candidates) {
-            final long x = Math.round((seed.x - offset[0]) / spacing[0]);
-            final long y = Math.round((seed.y - offset[1]) / spacing[1]);
-            final long z = (is3D) ? Math.round((seed.z - offset[2]) / spacing[2]) : -1;
-            if (x < 0 || y < 0 || x >= img.dimension(0) || y >= img.dimension(1)
-                    || (is3D && (z < 0 || z >= img.dimension(2)))) continue;
-            somas.add(SomaUtils.pointSoma(x, y, (int) z, (seed.radius > 0) ? seed.radius / avgXYSpacing : 0));
-        }
+        final List<SomaUtils.SomaResult> somas = seedsToSomas(img, candidates);
         if (somas.isEmpty()) {
             error("None of the " + candidates.size() + " seed(s) lies within the image being traced. "
                     + "Check that they were created on the same image/region.");

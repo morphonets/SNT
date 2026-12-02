@@ -111,6 +111,7 @@ public class AutotraceFromSeedsCmd extends GWDTTracerCommonCmd {
 
         // Seeds, not ROI strategies, drive root placement here.
         resolveInput("somaStrategyChoice");
+        resolveInput("somaStatusMsg");
         resolveInput("roiPlaneOnly");
 
         // Dynamic type-filter choices.

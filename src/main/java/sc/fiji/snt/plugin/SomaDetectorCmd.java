@@ -74,6 +74,8 @@ import javax.swing.SwingWorker;
 @Plugin(type = Command.class, label = "Detect Soma(s)...", initializer = "init")
 public class SomaDetectorCmd extends CommonDynamicCmd implements Interactive {
 
+    static { net.imagej.patcher.LegacyInjector.preinit(); } // required for _every_ class that imports ij. classes
+
     /** Traditional-mode outputs */
     private static final String OUTPUT_POINT_ROI = "Point ROI";
     private static final String OUTPUT_AREA_ROI = "Area ROI";
