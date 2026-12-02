@@ -102,6 +102,20 @@ public class SomaDetectorCmd extends CommonDynamicCmd implements Interactive {
                     "<b>Brightest only</b>: Detect single brightest/largest soma")
     private String scopeChoice;
 
+    @Parameter(label = "Interactive Setup...", callback = "tuneCallback",
+            description = "<HTML>Previews detection on a single plane, to adjust the parameters below interactively:<br>" +
+                    "<b>Brightest only</b>: <i>Threshold</i> and plane<br>" +
+                    "<b>All somata</b>: also <i>Min. radius</i> and <i>Min. inter-soma distance</i><br>" +
+                    "In Stream mode, the preview is read from the <i>Resolution level</i> set below")
+    private Button tuneButton;
+
+    @Parameter(label = "Resolution level", required = false, choices = {"Level 0"},
+            description = "<HTML>Resolution level (Stream mode) that is read, both by the preview and by detection.<br>" +
+                    "Somata rarely need full resolution: coarser levels are much faster to read<br>" +
+                    "and process, and the detections are placed in the full resolution space.<br>" +
+                    "Parameters are in calibrated units, and independent of the level")
+    private String levelChoice = "Level 0";
+
     @Parameter(label = "Threshold", min = "-1", required = false,
             description = "<HTML>Intensity threshold for soma detection.<br>" +
                     "-1 = auto (Otsu's method)")
@@ -138,13 +152,6 @@ public class SomaDetectorCmd extends CommonDynamicCmd implements Interactive {
     private String planeChoice = PLANE_MIP;
 
     // Stream mode only. Choices are those of the data being streamed (see init())
-    @Parameter(label = "Resolution level", required = false, choices = {"Level 0"},
-            description = "<HTML>Resolution level (Stream mode) that is read, both by the preview and by detection.<br>" +
-                    "Somata rarely need full resolution: coarser levels are much faster to read<br>" +
-                    "and process, and the detections are placed in the full resolution space.<br>" +
-                    "Parameters are in calibrated units, and independent of the level")
-    private String levelChoice = "Level 0";
-
     /**
      * Becomes {@code true} the first time the user edits {@link #zPos} directly (see  {@link #zPosChanged()}).
      * Distinct from {@link #zPos}'s own value because a world Z-coordinate has no value that can double as "unset"
@@ -192,11 +199,6 @@ public class SomaDetectorCmd extends CommonDynamicCmd implements Interactive {
                     "Only applies when detecting <b>" + SCOPE_ALL + "</b>.<br>" +
                     "0 = no count-based filtering (default)")
     private int nSomas = 0;
-
-    @Parameter(label = "Learn Parameters...", callback = "tuneCallback",
-            description = "<HTML>Previews multi-soma detection on a single plane, to adjust<br>" +
-                    "<i>Threshold</i>, <i>Min. radius</i>, <i>Min. inter-soma distance</i> interactively")
-    private Button tuneButton;
 
     @Parameter(label = "Percentile clip (%)", min = "0", max = "45", required = false,
             description = "<HTML>Robustness clip for the per-soma confidence assigned when exporting as <b>" +
@@ -399,14 +401,10 @@ public class SomaDetectorCmd extends CommonDynamicCmd implements Interactive {
             wizard.focus();
             return;
         }
-        if (!SCOPE_ALL.equals(scopeChoice)) {
-            msg("The wizard previews multi-soma detection. Set <i>Scope</i> to <i>" + SCOPE_ALL + "</i> first.",
-                    "Scope Not Applicable");
-            return;
-        }
         // The wizard starts on the plane of the prompt, and goes back to the displayed slice if MIP is unchecked
         final SomaPalette w = new SomaPalette(snt, new SomaPalette.Params(threshold, minRadius, minSomaDistance,
                 resolveZSlice()), (imp == null) ? -1 : imp.getZ() - 1, selectedLevel(), channel);
+        w.setSingleSoma(!SCOPE_ALL.equals(scopeChoice));
         w.setParent(getPrompt());
         final SomaPalette.Params[] applied = new SomaPalette.Params[1];
         // The callback waits for the wizard so that, once it returns, SciJava refreshes the widgets of the prompt
@@ -443,8 +441,10 @@ public class SomaDetectorCmd extends CommonDynamicCmd implements Interactive {
         final SomaPalette.Params p = applied[0];
         if (p != null) {
             threshold = p.threshold();
-            minRadius = p.minRadius();
-            minSomaDistance = p.minDistance();
+            if (SCOPE_ALL.equals(scopeChoice)) { // not used by single-soma detection
+                minRadius = p.minRadius();
+                minSomaDistance = p.minDistance();
+            }
             applyPlane(p.zSlice());
         }
     }
