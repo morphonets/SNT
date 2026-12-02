@@ -88,6 +88,11 @@ public class GWDTMultiSomaCmd extends GWDTMultiSomaCommonCmd implements Interact
     }
 
     @Override
+    protected Window getPromptWindow() {
+        return getPrompt();
+    }
+
+    @Override
     public void run() {
         // Called on widget change; do nothing. Tracing triggered by runTrace().
         getPrompt(); // ensure close handler is attached early
@@ -95,6 +100,7 @@ public class GWDTMultiSomaCmd extends GWDTMultiSomaCommonCmd implements Interact
 
     @SuppressWarnings("unused")
     private void runTrace() {
+        if (!checkStrategyInput()) return; // prompt stays open
         disposeLearnDialog();
         final JDialog prompt = getPrompt();
         if (prompt != null) prompt.dispose();

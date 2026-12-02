@@ -74,6 +74,8 @@ import javax.swing.SwingWorker;
 @Plugin(type = Command.class, label = "Detect Soma(s)...", initializer = "init")
 public class SomaDetectorCmd extends CommonDynamicCmd implements Interactive {
 
+    static { net.imagej.patcher.LegacyInjector.preinit(); } // required for _every_ class that imports ij. classes
+
     /** Traditional-mode outputs */
     private static final String OUTPUT_POINT_ROI = "Point ROI";
     private static final String OUTPUT_AREA_ROI = "Area ROI";
@@ -90,12 +92,31 @@ public class SomaDetectorCmd extends CommonDynamicCmd implements Interactive {
     public static final String SCOPE_ALL = "All somata in image";
     private static final String SCOPE_BRIGHTEST = "Brightest/largest soma only";
 
+    @Parameter(label = "Channel", min = "1", required = false, persist = false,
+            description = "<HTML>Channel to detect somata on (e.g., a nuclear stain such as DAPI).<br>" +
+                    "Defaults to the active channel. Must have the dimensions of the active channel")
+    private int channel = 0; // 0: active channel
+
     @Parameter(label = "Scope", choices = {SCOPE_BRIGHTEST, SCOPE_ALL},
             style = ChoiceWidget.RADIO_BUTTON_VERTICAL_STYLE,
             description = "<HTML>Detection scope:<br>" +
                     "<b>All somata</b>: Detect all cell bodies in image<br>" +
                     "<b>Brightest only</b>: Detect single brightest/largest soma")
     private String scopeChoice;
+
+    @Parameter(label = "Interactive Setup...", callback = "tuneCallback",
+            description = "<HTML>Previews detection on a single plane, to adjust the parameters below interactively:<br>" +
+                    "<b>Brightest only</b>: <i>Threshold</i> and plane<br>" +
+                    "<b>All somata</b>: also <i>Min. radius</i> and <i>Min. inter-soma distance</i><br>" +
+                    "In Stream mode, the preview is read from the <i>Resolution level</i> set below")
+    private Button tuneButton;
+
+    @Parameter(label = "Resolution level", required = false, choices = {"Level 0"},
+            description = "<HTML>Resolution level (Stream mode) that is read, both by the preview and by detection.<br>" +
+                    "Somata rarely need full resolution: coarser levels are much faster to read<br>" +
+                    "and process, and the detections are placed in the full resolution space.<br>" +
+                    "Parameters are in calibrated units, and independent of the level")
+    private String levelChoice = "Level 0";
 
     @Parameter(label = "Threshold", min = "-1", required = false,
             description = "<HTML>Intensity threshold for soma detection.<br>" +
@@ -133,13 +154,6 @@ public class SomaDetectorCmd extends CommonDynamicCmd implements Interactive {
     private String planeChoice = PLANE_MIP;
 
     // Stream mode only. Choices are those of the data being streamed (see init())
-    @Parameter(label = "Resolution level", required = false, choices = {"Level 0"},
-            description = "<HTML>Resolution level (Stream mode) that is read, both by the preview and by detection.<br>" +
-                    "Somata rarely need full resolution: coarser levels are much faster to read<br>" +
-                    "and process, and the detections are placed in the full resolution space.<br>" +
-                    "Parameters are in calibrated units, and independent of the level")
-    private String levelChoice = "Level 0";
-
     /**
      * Becomes {@code true} the first time the user edits {@link #zPos} directly (see  {@link #zPosChanged()}).
      * Distinct from {@link #zPos}'s own value because a world Z-coordinate has no value that can double as "unset"
@@ -188,11 +202,6 @@ public class SomaDetectorCmd extends CommonDynamicCmd implements Interactive {
                     "0 = no count-based filtering (default)")
     private int nSomas = 0;
 
-    @Parameter(label = "Learn Parameters...", callback = "tuneCallback",
-            description = "<HTML>Previews multi-soma detection on a single plane, to adjust<br>" +
-                    "<i>Threshold</i>, <i>Min. radius</i>, <i>Min. inter-soma distance</i> interactively")
-    private Button tuneButton;
-
     @Parameter(label = "Percentile clip (%)", min = "0", max = "45", required = false,
             description = "<HTML>Robustness clip for the per-soma confidence assigned when exporting as <b>" +
                     OUTPUT_SEEDS + "</b>.<br>" +
@@ -229,6 +238,15 @@ public class SomaDetectorCmd extends CommonDynamicCmd implements Interactive {
             return;
         }
         warnIfMaterializedCropActive();
+        final int nChannels = snt.getChannelCount();
+        // Preserve a valid channel supplied by a caller (scripts, SeedManager)
+        if (channel < 1 || channel > nChannels) channel = snt.getChannel();
+        if (nChannels > 1) {
+            final MutableModuleItem<Integer> channelItem = getInfo().getMutableInput("channel", Integer.class);
+            if (channelItem != null) channelItem.setMaximumValue(nChannels);
+        } else {
+            resolveInput("channel");
+        }
         if (snt != null && snt.isStreamMode()) {
             // Preserve an outputChoice already resolved by a caller (e.g. SeedManager's "Create Seeds from Somas..."
             // pre-resolving outputChoice=OUTPUT_SEEDS via CommandService#run); only fall back to  OUTPUT_BOOKMARK when
@@ -253,7 +271,7 @@ public class SomaDetectorCmd extends CommonDynamicCmd implements Interactive {
         initLevelChoice();
         // The plane only matters for 3D data, and Stream mode has its own depth options
         if (snt.isStreamMode() || img == null || img.numDimensions() < 3) resolveInput("planeChoice");
-        promptTitle = String.format("Detect Soma(s) [C=%d;T=%d%s]...", snt.getChannel(), snt.getFrame(), zLabelSuffix());
+        promptTitle = String.format("Detect Soma(s) [T=%d%s]...", snt.getFrame(), zLabelSuffix());
         getInfo().setLabel(promptTitle);
         resolveInput("percentileClip"); // simplify prompt for now. Adopt P10 default
         percentileClip = 10d;
@@ -385,14 +403,10 @@ public class SomaDetectorCmd extends CommonDynamicCmd implements Interactive {
             wizard.focus();
             return;
         }
-        if (!SCOPE_ALL.equals(scopeChoice)) {
-            msg("The wizard previews multi-soma detection. Set <i>Scope</i> to <i>" + SCOPE_ALL + "</i> first.",
-                    "Scope Not Applicable");
-            return;
-        }
         // The wizard starts on the plane of the prompt, and goes back to the displayed slice if MIP is unchecked
         final SomaPalette w = new SomaPalette(snt, new SomaPalette.Params(threshold, minRadius, minSomaDistance,
-                resolveZSlice()), (imp == null) ? -1 : imp.getZ() - 1, selectedLevel());
+                resolveZSlice()), (imp == null) ? -1 : imp.getZ() - 1, selectedLevel(), channel);
+        w.setSingleSoma(!SCOPE_ALL.equals(scopeChoice));
         w.setParent(getPrompt());
         final SomaPalette.Params[] applied = new SomaPalette.Params[1];
         // The callback waits for the wizard so that, once it returns, SciJava refreshes the widgets of the prompt
@@ -429,8 +443,10 @@ public class SomaDetectorCmd extends CommonDynamicCmd implements Interactive {
         final SomaPalette.Params p = applied[0];
         if (p != null) {
             threshold = p.threshold();
-            minRadius = p.minRadius();
-            minSomaDistance = p.minDistance();
+            if (SCOPE_ALL.equals(scopeChoice)) { // not used by single-soma detection
+                minRadius = p.minRadius();
+                minSomaDistance = p.minDistance();
+            }
             applyPlane(p.zSlice());
         }
     }
@@ -481,6 +497,29 @@ public class SomaDetectorCmd extends CommonDynamicCmd implements Interactive {
         return zSlice;
     }
 
+    // Detection runs on the chosen channel: swaps the data of the active one (full resolution; coarser levels are
+    // read from the chosen channel by prepareLevel())
+    private boolean prepareChannel() {
+        if (channel == snt.getChannel()) return true;
+        if (channel < 1 || channel > snt.getChannelCount()) {
+            error("Channel " + channel + " does not exist.");
+            return false;
+        }
+        if (snt.isMaterializedCrop()) {
+            error("Detection on another channel is not supported on a materialized crop.");
+            return false;
+        }
+        final net.imglib2.RandomAccessibleInterval<?> data = snt.getFullSourceData(channel);
+        if (data == null) {
+            error("Channel " + channel + " could not be read. Does it differ in size from the active channel?");
+            return false;
+        }
+        img = ImgUtils.wrapWithSpacing(data, new double[]{snt.getPixelWidth(), snt.getPixelHeight(),
+                snt.getPixelDepth()}, snt.getSpacingUnits());
+        SNTUtils.log("Soma detection on channel " + channel);
+        return true;
+    }
+
     // Largest level (voxels) that is read into memory before detection: smaller ones are processed much faster
     private static final long MAX_LEVEL_VOXELS_IN_MEMORY = 64_000_000L;
     private boolean levelInMemory;
@@ -499,7 +538,7 @@ public class SomaDetectorCmd extends CommonDynamicCmd implements Interactive {
             return false;
         }
         final BigDataUtils.LevelInfo info = levels.get(chosen);
-        net.imglib2.RandomAccessibleInterval rai = viewer.getSourceData(snt.getChannel() - 1, info.level());
+        net.imglib2.RandomAccessibleInterval rai = viewer.getSourceData(channel - 1, info.level());
         if (rai == null || rai.numDimensions() != 3) {
             error("The image data of the active viewer is not available at resolution level " + info.level());
             return false;
@@ -540,7 +579,7 @@ public class SomaDetectorCmd extends CommonDynamicCmd implements Interactive {
             return;
         }
         int zSlice = resolveZSlice();
-        if (!prepareLevel()) {
+        if (!prepareChannel() || !prepareLevel()) {
             resetUI();
             return;
         }
@@ -760,7 +799,7 @@ public class SomaDetectorCmd extends CommonDynamicCmd implements Interactive {
             y += offset[1];
             z += offset[2];
         }
-        return new SeedPoint(x, y, z, confidence, centroid.radius, snt.getChannel(), snt.getFrame(), "soma",
+        return new SeedPoint(x, y, z, confidence, centroid.radius, channel, snt.getFrame(), "soma",
                 "soma-detector");
     }
 

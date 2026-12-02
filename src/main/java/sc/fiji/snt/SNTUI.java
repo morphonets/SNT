@@ -1399,10 +1399,44 @@ public class SNTUI extends JDialog {
 
     /**
      * Selects a region in the active BDV/BVV viewer, materializes it, and opens the prompt for automated tracing of
-     * the resulting image (Stream mode only)
+     * the resulting image (Stream mode only). For intensity images, the user is asked whether the region contains a
+     * single cell or multiple cells
      */
     public void traceRegionInViewer() {
-        materializeRegionInViewer(() -> runAutotracingWizard(true));
+        materializeRegionInViewer(() -> {
+            if (autotracingCmdForImage() == BinaryTracerCmd.class) { // no multi-cell binary tracer
+                runAutotracingWizard(true);
+                return;
+            }
+            final String single = "Single cell";
+            final String multi = "Multiple cells";
+            final String choice = guiUtils.getChoice("How many cells does the region contain?", "Cells in Region",
+                    new String[]{single, multi}, (likelyMultiCell()) ? multi : single);
+            if (choice != null) runAutotracingWithConfig(multi.equals(choice), null, true);
+        });
+    }
+
+    /**
+     * Selects a region in the active BDV/BVV viewer, materializes it, and opens the prompt for automated tracing of
+     * the resulting image, without asking about the number of cells (Stream mode only)
+     *
+     * @param multiCell whether the multi-cell tracer is to be used instead of the single-cell one. Ignored for
+     *                  binary images
+     */
+    public void traceRegionInViewer(final boolean multiCell) {
+        materializeRegionInViewer(() -> {
+            if (autotracingCmdForImage() == BinaryTracerCmd.class) runAutotracingWizard(true);
+            else runAutotracingWithConfig(multiCell, null, true);
+        });
+    }
+
+    // Whether the active crop likely contains several cells: more than one soma seed within it
+    private boolean likelyMultiCell() {
+        final var overlay = plugin.getSeedOverlay();
+        final BoundingBox bounds = plugin.getMaterializedCropWorldBounds();
+        if (overlay == null || bounds == null) return false;
+        return overlay.list().stream().filter(sd -> "soma".equalsIgnoreCase(sd.type) && bounds.contains(sd))
+                .limit(2).count() > 1;
     }
 
     /**
@@ -4194,11 +4228,11 @@ public class SNTUI extends JDialog {
         menu.add(jmiDetect);
 
         // Interactive: operates on images already loaded in SNT
-        GuiUtils.MenuItems.addSeparator(menu, "Interactive Tracing:", "https://imagej.net/plugins/snt/manual#intensity-image");
-        final JMenuItem jmiGray = new JMenuItem("Intensity Image...");
+        GuiUtils.MenuItems.addSeparator(menu, "Interactive Tracing:", "https://imagej.net/plugins/snt/manual#intensity-image-single-cell");
+        final JMenuItem jmiGray = new JMenuItem("Intensity Image (Single Cell)...");
         jmiGray.setIcon(IconFactory.menuIcon(IconFactory.GLYPH.ROBOT));
         jmiGray.setToolTipText("Runs automated tracing on an image already open (a channel of it, or a secondary image layer)");
-        jmiGray.putClientProperty("cmdFinder-keywords", "grayscale, raw, gwdt");
+        jmiGray.putClientProperty("cmdFinder-keywords", "grayscale, raw, gwdt, single, one");
         jmiGray.addActionListener(e -> runAutotracingOnImage(GWDTTracerCmd.class));
         ScriptRecorder.setRecordingCall(jmiGray, "snt.getUI().runAutotracingWizard()");
         menu.add(jmiGray);
@@ -4251,7 +4285,7 @@ public class SNTUI extends JDialog {
         menu.add(jmiSeeded);
 
         // From File(s): file-based / batch processing
-        GuiUtils.MenuItems.addSeparator(menu, "Batch Processing:", "https://imagej.net/plugins/snt/manual#intensity-image-files");
+        GuiUtils.MenuItems.addSeparator(menu, "Batch Processing:", "https://imagej.net/plugins/snt/manual#intensity-image-files-single-cell");
         final JMenuItem jmiGrayFile = getImportActionMenuItem(ImportAction.AUTO_TRACE_GRAYSCALE_IMAGE);
         jmiGrayFile.setIcon(IconFactory.menuIcon(IconFactory.GLYPH.ROBOT));
         jmiGrayFile.putClientProperty("cmdFinder-keywords", "grayscale, raw, wizard, learn parameters");
@@ -7288,7 +7322,7 @@ public class SNTUI extends JDialog {
         static String getImportActionName(final int type) {
             return switch (type) {
                 case ImportAction.AUTO_TRACE_BINARY_IMAGE -> "Segmented Image File(s)...";
-                case ImportAction.AUTO_TRACE_GRAYSCALE_IMAGE -> "Intensity Image File(s)...";
+                case ImportAction.AUTO_TRACE_GRAYSCALE_IMAGE -> "Intensity Image File(s) (Single Cell)...";
                 case ImportAction.AUTO_TRACE_GRAYSCALE_MULTI -> "Intensity Image File(s) (Multiple Cells)...";
                 case ImportAction.SWC_DIR -> "Directory or Zip of SWCs...";
                 case ImportAction.SWC -> "SWC...";
@@ -7307,7 +7341,7 @@ public class SNTUI extends JDialog {
 
         static int getImportActionType(final String name) {
             return switch (name) {
-                case "Intensity Image File(s)...", "Grayscale Image File(s)..." -> ImportAction.AUTO_TRACE_GRAYSCALE_IMAGE; // 2nd form: backwards compatibility
+                case "Intensity Image File(s) (Single Cell)...", "Intensity Image File(s)...", "Grayscale Image File(s)..." -> ImportAction.AUTO_TRACE_GRAYSCALE_IMAGE; // 2nd form: backwards compatibility
                 case "Intensity Image File(s) (Multiple Cells)...", "Grayscale Image File(s) (Multiple Cells)..." -> ImportAction.AUTO_TRACE_GRAYSCALE_MULTI;
                 case "Segmented Image File(s)..." -> ImportAction.AUTO_TRACE_BINARY_IMAGE;
                 case "Directory or Zip of SWCs...", "Directory of SWCs..." -> ImportAction.SWC_DIR; // 2nd form: backwards compatibility

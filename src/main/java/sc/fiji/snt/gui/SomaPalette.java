@@ -112,6 +112,7 @@ public class SomaPalette extends WizardPalette {
 
     private final Params initial;
     private final int level;
+    private final int channel;
     private final int sliceHint;
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
     private final AtomicInteger generation = new AtomicInteger();
@@ -148,6 +149,7 @@ public class SomaPalette extends WizardPalette {
     private Color detectionColor = OVAL_COLOR;
     private boolean fillDetections = true;
     private boolean thresholdWidgetOpened;
+    private boolean singleSoma;
     private double dataMin;
     private double dataMax;
     // Disclosure shown in the wizard if the plane is not the full resolution plane (null otherwise)
@@ -165,15 +167,40 @@ public class SomaPalette extends WizardPalette {
      *                  Negative for the finest one that can be previewed, see {@link #recommendedLevel(List)}
      */
     public SomaPalette(final SNT snt, final Params initial, final int sliceHint, final int level) {
+        this(snt, initial, sliceHint, level, snt.getChannel());
+    }
+
+    /**
+     * Creates a wizard that previews detection on any channel of the image
+     *
+     * @param snt       the SNT instance
+     * @param initial   the parameters the wizard starts with
+     * @param sliceHint see {@link #SomaPalette(SNT, Params, int, int)}
+     * @param level     see {@link #SomaPalette(SNT, Params, int, int)}
+     * @param channel   the channel (1-based) the preview is read from. Other than the active one it must have the same
+     *                  dimensions as the active channel
+     */
+    public SomaPalette(final SNT snt, final Params initial, final int sliceHint, final int level, final int channel) {
         super(snt);
         this.initial = initial;
         this.sliceHint = sliceHint;
         this.level = level;
+        this.channel = channel;
         setParent(snt.getUI());
     }
 
     public void addListener(final Listener l) {
         if (l != null) listeners.add(l);
+    }
+
+    /**
+     * Sets whether the wizard previews the detection of a single soma (the brightest/largest one, on a slice), in
+     * which case only the threshold and the plane apply. Must be called before {@link #show()}
+     *
+     * @param single true to preview single-soma detection
+     */
+    public void setSingleSoma(final boolean single) {
+        singleSoma = single;
     }
 
     public void show() {
@@ -218,7 +245,7 @@ public class SomaPalette extends WizardPalette {
         if (snt.isStreamMode()) {
             final var viewer = (snt.getUI() == null) ? null : snt.getUI().getActiveBigViewer();
             if (viewer == null) return "No active BDV/BVV viewer to read the preview from.";
-            final int srcIdx = snt.getChannel() - 1;
+            final int srcIdx = channel - 1;
             final List<BigDataUtils.LevelInfo> levels = viewer.getSourceLevels(srcIdx);
             if (levels.isEmpty()) return "The image data of the active viewer is not available.";
             // Any plane can be requested, including the max projection: the level must allow reading it all
@@ -241,8 +268,17 @@ public class SomaPalette extends WizardPalette {
                         SNTUtils.formatDouble(sp[1], 2), snt.getSpacingUnits());
             }
         } else {
-            final ImgPlus<?> img = snt.getLoadedDataAsImg(false);
-            if (img == null) return "No valid image data available.";
+            final ImgPlus<?> img;
+            if (channel == snt.getChannel()) {
+                img = snt.getLoadedDataAsImg(false);
+            } else {
+                final RandomAccessibleInterval<?> other = snt.getFullSourceData(channel);
+                img = (other == null) ? null : ImgUtils.wrapWithSpacing(other,
+                        new double[]{snt.getPixelWidth(), snt.getPixelHeight(), snt.getPixelDepth()},
+                        snt.getSpacingUnits());
+            }
+            if (img == null) return (channel == snt.getChannel()) ? "No valid image data available."
+                    : "Channel " + channel + " could not be read (does it differ in size from the active channel?).";
             data = Views.zeroMin(img);
             sp = new double[]{snt.getPixelWidth(), snt.getPixelHeight()};
         }
@@ -379,9 +415,14 @@ public class SomaPalette extends WizardPalette {
             executor.execute(() -> {
                 if (gen != generation.get()) return;
                 IJ.resetEscape(); // Esc (with the image in focus) cancels the detection
+                final boolean[] escaped = {false};
                 final List<SomaUtils.SomaResult> results;
                 try {
-                    results = detect(planeAt(zPreview), p, () -> gen != generation.get() || IJ.escapePressed());
+                    results = detect(planeAt(zPreview), p, () -> {
+                        if (gen != generation.get()) return true;
+                        if (IJ.escapePressed()) escaped[0] = true;
+                        return escaped[0];
+                    });
                 } catch (final SomaUtils.TooManyCandidatesException ex) {
                     SwingUtilities.invokeLater(() -> {
                         if (gen == generation.get()) w.showMessage("Too many candidates (" + ex.count() + "). "
@@ -395,7 +436,7 @@ public class SomaPalette extends WizardPalette {
                     });
                     return;
                 }
-                final boolean aborted = IJ.escapePressed();
+                final boolean aborted = escaped[0];
                 IJ.resetEscape();
                 if (gen == generation.get()) SwingUtilities.invokeLater(() -> {
                     if (gen != generation.get()) return;
@@ -411,6 +452,11 @@ public class SomaPalette extends WizardPalette {
     @SuppressWarnings("unchecked")
     private List<SomaUtils.SomaResult> detect(final RandomAccessibleInterval<?> plane, final Params p,
                                               final java.util.function.BooleanSupplier cancelled) {
+        if (singleSoma) {
+            final SomaUtils.SomaResult soma = SomaUtils.detectSoma(
+                    (RandomAccessibleInterval<? extends RealType<?>>) plane, p.threshold(), spacing);
+            return (soma == null) ? List.of() : List.of(soma);
+        }
         final double avg = (spacing[0] + spacing[1]) / 2d;
         final double minRadiusPx = (p.minRadius() > 0) ? p.minRadius() / avg : 0;
         final double minDistancePx = (p.minDistance() > 0) ? p.minDistance() / avg : (p.minDistance() < 0) ? -1 : 0;
@@ -489,6 +535,7 @@ public class SomaPalette extends WizardPalette {
         private final JCheckBox distanceOff = new JCheckBox("Off");
         private final Params startParams;
         private List<SomaUtils.SomaResult> shownResults;
+        private boolean syncingFromWidget;
         private final JCheckBox mipCheck = new JCheckBox("MIP");
         private int lastSlice;
         private final JLabel thresholdValue = valueLabel();
@@ -548,6 +595,7 @@ public class SomaPalette extends WizardPalette {
             startParams = (initial.minRadius() > 0) ? initial : new Params(initial.threshold(), defaultRadius,
                     initial.minDistance(), initial.zSlice());
             load(startParams);
+            if (singleSoma) roiButton.setEnabled(false); // sets min. radius and distance
             fitCanvasToPanel(root);
             add(root);
             pack();
@@ -609,7 +657,12 @@ public class SomaPalette extends WizardPalette {
                 final JPanel plane = newPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
                 planePanel = plane;
                 plane.add(mipCheck);
-                plane.add(new JLabel("  (otherwise, scroll the stack)"));
+                if (singleSoma) {
+                    mipCheck.setEnabled(false);
+                    mipCheck.setToolTipText("Single-soma detection runs on a slice, not on the max projection");
+                }
+                plane.add(new JLabel((singleSoma) ? "  (single-soma detection runs on a slice: scroll the stack)"
+                        : "  (otherwise, scroll the stack)"));
                 g.gridy = y++;
                 g.gridx = 0;
                 g.weightx = 0;
@@ -714,7 +767,7 @@ public class SomaPalette extends WizardPalette {
             final boolean auto = p.threshold() < 0 || Double.isNaN(p.threshold());
             autoThreshold.setSelected(auto);
             thresholdSlider.setValue(toSlider((auto) ? (dataMin + dataMax) / 2 : p.threshold(), dataMin, dataMax));
-            mipCheck.setSelected(volume == null || p.zSlice() < 0);
+            mipCheck.setSelected(volume == null || (!singleSoma && p.zSlice() < 0));
             radiusSlider.setValue(toSlider(p.minRadius(), 0, maxRadius));
             distanceSlider.setValue(toSlider(p.minDistance(), 0, maxDistance));
             distanceOff.setSelected(p.minDistance() < 0);
@@ -755,6 +808,14 @@ public class SomaPalette extends WizardPalette {
                     : SNTUtils.formatDouble(fromSlider(radiusSlider, 0, maxRadius), 2) + unit);
             distanceValue.setText((noDistance) ? "Off"
                     : SNTUtils.formatDouble(fromSlider(distanceSlider, 0, maxDistance), 2) + unit);
+            if (singleSoma) { // only the threshold and the plane apply
+                radiusSlider.setEnabled(false);
+                distanceSlider.setEnabled(false);
+                radiusOff.setEnabled(false);
+                distanceOff.setEnabled(false);
+                radiusValue.setText("n/a");
+                distanceValue.setText("n/a");
+            }
         }
 
         // Hands the threshold over to IJ's widget, which is seeded with the current value
@@ -772,14 +833,20 @@ public class SomaPalette extends WizardPalette {
 
         // Sets the slider from the threshold of the image (set by IJ's widget). EDT only
         void syncFromWidget() {
-            final ij.process.ImageProcessor ip = paletteImage.getProcessor();
-            final double lower = ip.getMinThreshold();
-            // Detection is bound by the lower threshold only: do not display a range that is not used
-            if (ip.getMaxThreshold() < dataMax) {
-                ip.setThreshold(lower, dataMax);
-                paletteImage.updateAndDraw();
+            if (syncingFromWidget) return; // updateAndDraw() below triggers imageUpdated()
+            syncingFromWidget = true;
+            try {
+                final ij.process.ImageProcessor ip = paletteImage.getProcessor();
+                final double lower = ip.getMinThreshold();
+                // Detection is bound by the lower threshold only: do not display a range that is not used
+                if (ip.getMaxThreshold() < dataMax - 1e-6 * (dataMax - dataMin)) {
+                    ip.setThreshold(lower, dataMax);
+                    paletteImage.updateAndDraw();
+                }
+                thresholdSlider.setValue(toSlider(lower, dataMin, dataMax));
+            } finally {
+                syncingFromWidget = false;
             }
-            thresholdSlider.setValue(toSlider(lower, dataMin, dataMax));
         }
 
         // Parameters currently set. EDT only
@@ -849,6 +916,8 @@ public class SomaPalette extends WizardPalette {
         // Displays a message in the status line, e.g., why there are no detections
         void showMessage(final String msg, final boolean error) {
             setOvals(null);
+            summary = " "; // the previous count is outdated
+            repaint(); // calls createSubtitle()
             statusLabel.setForeground((error) ? GuiUtils.Colors.errorColor() : infoColor);
             statusLabel.setText(msg);
         }
@@ -1072,7 +1141,8 @@ public class SomaPalette extends WizardPalette {
 
         @Override
         public String createSubtitle() {
-            return "Soma Detection Preview" + ((planeNote != null) ? " (coarse)" : "")
+            return ((singleSoma) ? "Single-Soma Detection Preview" : "Soma Detection Preview") + ((planeNote != null) ? " (coarse)" : "")
+                    + ((snt.getChannelCount() > 1) ? " | C" + channel : "")
                     + ((planeLabel.isEmpty()) ? "" : " | " + planeLabel) + " | " + summary.trim();
         }
 
@@ -1086,30 +1156,38 @@ public class SomaPalette extends WizardPalette {
             if (canvas.isShowing() && canvas.getWidth() > 0) {
                 CalloutManager.add(canvas, new Rectangle(canvas.getWidth() / 2, canvas.getHeight() / 2, 2, 2),
                         CalloutManager.AUTO, "<b>Preview</b><br>"
-                                + "Detected somata are outlined in cyan. To measure a soma (or the distance between two),<br>" +
+                                + ((singleSoma) ? "The detected soma is outlined in cyan."
+                                : "Detected somata are outlined in cyan. To measure a soma (or the distance between two),<br>" +
                                 "draw an oval or line ROI on the preview and press <b>M</b>: radii and distances are reported<br>" +
-                                "in calibrated units: use them to set <i>Min. radius</i> and <i>Min. distance</i>.", group, order++);
+                                "in calibrated units: use them to set <i>Min. radius</i> and <i>Min. distance</i>."), group, order++);
             }
             if (planePanel != null) {
                 CalloutManager.add(planePanel, CalloutManager.AUTO, "<b>Plane</b><br>"
-                        + "<i>MIP</i> shows (and detects on) the max projection of the volume. Otherwise, "
-                        + "scroll the stack: detection follows the displayed slice.", group, order++);
+                        + ((singleSoma) ? "Single-soma detection runs on a slice: scroll the stack, "
+                        + "detection follows the displayed slice."
+                        : "<i>MIP</i> shows (and detects on) the max projection of the volume. Otherwise, "
+                        + "scroll the stack: detection follows the displayed slice."), group, order++);
             }
             CalloutManager.add(thresholdSlider, CalloutManager.AUTO, "<b>Threshold</b><br>"
                     + "Intensity threshold. <i>Auto</i> uses Otsu's method.", group, order++);
-            CalloutManager.add(radiusSlider, CalloutManager.AUTO, "<b>Min. radius</b><br>"
-                    + "Smaller detections are discarded as noise.", group, order++);
-            CalloutManager.add(distanceSlider, CalloutManager.AUTO, "<b>Min. distance</b><br>"
-                    + "Of two detections closer than this, only the strongest is kept.", group, order++);
+            if (!singleSoma) { // these controls are disabled in single-soma mode
+                CalloutManager.add(radiusSlider, CalloutManager.AUTO, "<b>Min. radius</b><br>"
+                        + "Smaller detections are discarded as noise.", group, order++);
+                CalloutManager.add(distanceSlider, CalloutManager.AUTO, "<b>Min. distance</b><br>"
+                        + "Of two detections closer than this, only the strongest is kept.", group, order++);
+            }
             CalloutManager.add(statusLabel, CalloutManager.AUTO, "<b>Detections</b><br>"
-                    + "Number of somata found in the preview, and the threshold used.<br>"
-                    + "<i>Expected no. of somata</i> is set in the prompt, as it refers to the whole scope.",
+                    + ((singleSoma) ? "Whether a soma was found in the preview, and the threshold used."
+                    : "Number of somata found in the preview, and the threshold used.<br>"
+                    + "<i>Expected no. of somata</i> is set in the prompt, as it refers to the whole scope."),
                     group, order++);
-            CalloutManager.add(roiButton, CalloutManager.AUTO, "<b>From ROIs</b><br>"
-                    + "If the sliders are too slow or hard to tune (e.g., many candidate somata),<br>" +
-                    "press this button and draw ovals, rectangles or lines (diameters)<br>" +
-                    "across a few somata: <i>Min. radius</i><br>" +
-                    "and <i>Min. distance</i> are set from their sizes and spacing.", group, order++);
+            if (!singleSoma) {
+                CalloutManager.add(roiButton, CalloutManager.AUTO, "<b>From ROIs</b><br>"
+                        + "If the sliders are too slow or hard to tune (e.g., many candidate somata),<br>" +
+                        "press this button and draw ovals, rectangles or lines (diameters)<br>" +
+                        "across a few somata: <i>Min. radius</i><br>" +
+                        "and <i>Min. distance</i> are set from their sizes and spacing.", group, order++);
+            }
             CalloutManager.add(applyButton, CalloutManager.AUTO, "<b>Apply</b><br>"
                     + "Sets these parameters in the <i>Detect Soma(s)</i> prompt.", group, order++);
             CalloutManager.add(moreButton, CalloutManager.AUTO, "<b>Actions/Options</b><br>"
@@ -1118,9 +1196,12 @@ public class SomaPalette extends WizardPalette {
 
         private String helpHtml() {
             return "<HTML><div WIDTH=500><p>"
-                    + "The <i>Soma Detection Wizard</i> previews multi-soma detection on a single plane: a slice, or a "
+                    + "The <i>Soma Detection Wizard</i> previews " + ((singleSoma) ? "single-soma" : "multi-soma")
+                    + " detection on a single plane: a slice, or a "
                     + "max projection of the volume. Detections are drawn as ovals and update as you adjust the "
-                    + "parameters.</p><ul>"
+                    + "parameters.</p>"
+                    + ((singleSoma) ? "<p>Only <i>Threshold</i> and the plane (a slice) apply: the brightest/largest "
+                    + "soma is detected. The other controls are disabled.</p>" : "") + "<ul>"
                     + "<li><b>Plane</b>: <i>MIP</i> detects on (and shows) the max projection of the volume, i.e., "
                     + "somata at any depth. Otherwise, detection runs on the displayed slice: scroll the stack to "
                     + "browse it</li>"
