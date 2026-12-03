@@ -3244,6 +3244,11 @@ public class GuiUtils {
 				return "Could not reach '" + cause.getMessage() + "' - check your internet connection";
 			if (cause instanceof java.net.ConnectException || cause instanceof java.net.SocketTimeoutException)
 				return "Could not connect to the remote server - check your internet connection";
+			if (cause instanceof java.nio.file.AccessDeniedException)
+				return "Access denied to '" + cause.getMessage() + "' - check that the folder is writable";
+			if (cause instanceof java.io.IOException && cause.getMessage() != null
+					&& cause.getMessage().toLowerCase().matches("(?s).*(no space left|not enough space).*"))
+				return "The disk is full (" + cause.getMessage() + ")";
 			if (cause instanceof OutOfMemoryError)
 				return "Not enough memory. Closing other images or increasing the memory available to Java may help. "
 						+ SNTUtils.doctorHint();

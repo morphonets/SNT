@@ -324,7 +324,7 @@ public class BigDataUtils {
                                              final int level) throws IOException {
         if (level != 0)
             throw new IllegalArgumentException("Level " + level + " not found: image file has a single level");
-        final ImgPlus<?> imgPlus = ImgUtils.open(path);
+        final ImgPlus<?> imgPlus = isLargeLocalFile(path) ? ImgUtils.openLazy(path) : ImgUtils.open(path);
         if (imgPlus == null) throw new IOException("Could not open '" + path + "'");
         final int cDim = imgPlus.dimensionIndex(net.imagej.axis.Axes.CHANNEL);
         final int tDim = imgPlus.dimensionIndex(net.imagej.axis.Axes.TIME);
@@ -714,10 +714,88 @@ public class BigDataUtils {
         }
 
         // Fallback: open as ImgPlus (includes size check before reaching BVV)
-        final ImgPlus<?> img = ImgUtils.open(filePathOrUrl);
+        // Large local files are opened lazily: SCIFIO would otherwise read them into the heap whenever they seem to
+        // fit in it, which blocks the UI for minutes without any feedback
+        final ImgPlus<?> img = isLargeLocalFile(filePathOrUrl) ? ImgUtils.openLazy(filePathOrUrl)
+                : ImgUtils.open(filePathOrUrl);
         if (img == null)
             throw new IllegalArgumentException("Could not open file: " + filePathOrUrl);
         return img;
+    }
+
+    /** Upper limit (bytes) of {@link #lazyOpenThreshold()} */
+    private static final long LAZY_OPEN_MAX_BYTES = 4L << 30;
+
+    /**
+     * File size (bytes) above which a local file is opened lazily by {@link #resolvePathToSource(String)}: a quarter
+     * of the JVM's max heap, capped at 4GB
+     */
+    public static long lazyOpenThreshold() {
+        return Math.min(Runtime.getRuntime().maxMemory() / 4, LAZY_OPEN_MAX_BYTES);
+    }
+
+    /** Whether {@code path} names a TIFF file */
+    private static boolean isTiff(final String path) {
+        final String name = new File(path).getName().toLowerCase();
+        return name.endsWith(".tif") || name.endsWith(".tiff");
+    }
+
+    /**
+     * Whether {@code path} is a local image file large enough to be opened lazily. The file size is used because it
+     * is a lower bound of the size of the pixel data, whether the file is compressed or not. Whole-file compressed
+     * files (e.g., {@code .gz}) are excluded: they cannot be read on demand
+     */
+    public static boolean isLargeLocalFile(final String path) {
+        if (path == null || isRemoteUrl(path)) return false;
+        final File f = new File(path);
+        final String name = f.getName().toLowerCase();
+        if (name.endsWith(".gz") || name.endsWith(".bz2") || name.endsWith(".xz") || name.endsWith(".zip"))
+            return false;
+        return f.isFile() && f.length() > lazyOpenThreshold();
+    }
+
+    /** Size (bytes) of a TIFF cell (see {@link ImgUtils#tiffCellBytes(String)}) above which slicing is slow */
+    private static final long HEAVY_CELL_BYTES = 8L << 20;
+
+    /**
+     * Whether {@code path} is a large local file (see {@link #isLargeLocalFile(String)}) that is slow to slice on
+     * demand, so converting it to OME-Zarr is the better option: a TIFF whose cells are big (they are read whole), or
+     * a file in any other format, which is read through Bio-Formats and is not designed for on-demand access
+     */
+    public static boolean hasHeavyCells(final String path) {
+        if (!isLargeLocalFile(path)) return false;
+        return !isTiff(path) || ImgUtils.tiffCellBytes(path) > HEAVY_CELL_BYTES;
+    }
+
+    /**
+     * Why a large file is slow to slice, as a verb phrase, e.g., "The file ... ". Meant for files for which
+     * {@link #hasHeavyCells(String)} is true
+     */
+    public static String heavyCellsDescription(final String path) {
+        if (isTiff(path))
+            return "stores its pixels in blocks of " + SNTUtils.formatBytes(ImgUtils.tiffCellBytes(path))
+                    + " that are read whole, so slicing it on demand (e.g., orthogonal views) is slow";
+        final String name = new File(path).getName();
+        final int dot = name.lastIndexOf('.');
+        return (dot < 0 ? "uses a format that is" : "uses the " + name.substring(dot + 1).toUpperCase()
+                + " format, which is") + " not designed for on-demand access, so slicing it (e.g., orthogonal views) "
+                + "is slow";
+    }
+
+    /**
+     * Warns about a large TIFF whose cells (see {@link ImgUtils#tiffCellBytes(String)}) are so big that converting it
+     * to OME-Zarr is expected to be slow: a slab of {@value ImgUtils#OME_ZARR_SHARD_SIZE} planes would not fit in
+     * half of the heap, so cells are evicted and read (and decoded) again for every tile
+     *
+     * @return the warning, or null if no problem is expected
+     */
+    public static String slowConversionWarning(final String path) {
+        if (!isLargeLocalFile(path) || !isTiff(path)) return null;
+        final long cell = ImgUtils.tiffCellBytes(path);
+        if (cell <= 0 || cell * ImgUtils.OME_ZARR_SHARD_SIZE <= Runtime.getRuntime().maxMemory() / 2) return null;
+        return "The TIFF stores its pixels in blocks of " + SNTUtils.formatBytes(cell) + " that can only be read whole. "
+                + "With the memory available to Fiji, conversion may read them many times and take very long. "
+                + "If possible, export the image as OME-Zarr directly from the software that created it instead";
     }
 
     /**

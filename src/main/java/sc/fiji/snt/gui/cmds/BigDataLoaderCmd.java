@@ -22,6 +22,8 @@
 
 package sc.fiji.snt.gui.cmds;
 
+import net.imglib2.type.numeric.RealType;
+import net.imagej.axis.Axes;
 import bdv.viewer.Source;
 import bdv.viewer.SourceAndConverter;
 import net.imagej.ImgPlus;
@@ -44,6 +46,7 @@ import sc.fiji.snt.SNTPrefs;
 import sc.fiji.snt.SNTUtils;
 import sc.fiji.snt.Tree;
 import sc.fiji.snt.gui.GuiUtils;
+import sc.fiji.snt.gui.ScriptInstaller;
 import sc.fiji.snt.util.BigDataUtils;
 import sc.fiji.snt.seed.SeedOverlay;
 import sc.fiji.snt.util.BoundingBox;
@@ -95,6 +98,9 @@ public class BigDataLoaderCmd extends ContextCommand {
     private static final String DOWNSAMPLE = "Downsample to fit";
     private static final String FULL_RES = "Load at full resolution (tiled pyramid, needs more RAM)";
     private static final String CONVERT = "Convert to multi-resolution OME-Zarr and open";
+    private static final String SHOW_ME_HOW = "Show me how (open a conversion script and abort)";
+    private static final String OPEN_ANYWAY = "Open anyway (slicing will be slow)";
+    private static final String CONVERT_RECIPE = "ConvertToOmeZarr.groovy";
 
 
     @Parameter(required = false, visibility= ItemVisibility.MESSAGE, persist = false)
@@ -277,6 +283,7 @@ public class BigDataLoaderCmd extends ContextCommand {
         boolean splashClosed = false; // guards against the finally block closing it a 2nd time below
         try {
             SNTUtils.setIsLoading(true, true);
+            splashShowing = true;
             if (tracer && threeD)
                 viewer = runBvvWithTracing(filePaths);
             else if (tracer)
@@ -291,6 +298,7 @@ public class BigDataLoaderCmd extends ContextCommand {
             }
         } catch (final Exception e) {
             splashClosed = true;
+            splashShowing = false;
             SNTUtils.setIsLoading(false, false); // hide splashscreen behind error dialog
             // Full exception (stack trace incl.) goes to the log; the dialog below only gets a friendly summary
             SNTUtils.error("BVV: could not open " + String.join(", ", filePaths), e, false);
@@ -301,6 +309,7 @@ public class BigDataLoaderCmd extends ContextCommand {
                 error("An error occurred: " + GuiUtils.friendlyErrorMessage(e));
             }
         } finally {
+            splashShowing = false;
             if (!splashClosed) SNTUtils.setIsLoading(false, false);
             if (viewer != null && viewer.getViewerFrame() != null && BoundingBox.UNSET_SPACING_UNIT.equals(viewer.getPhysicalUnit())) {
                 // viewer is reassigned above, so it is not effectively final: capture it for the lambda below
@@ -550,7 +559,8 @@ public class BigDataLoaderCmd extends ContextCommand {
                 // nothing to force here, only a remote-origin freeze risk worth logging
                 BvvUtils.warnIfLikelyRemoteImgPlus(img, path);
                 if (ImgUtils.exceedsDimension(img, maxTexSize)
-                        || ImgUtils.exceedsVoxelCount(img, BvvUtils.MAX_SINGLE_TEXTURE_VOXELS)) {
+                        || ImgUtils.exceedsVoxelCount(img, BvvUtils.MAX_SINGLE_TEXTURE_VOXELS)
+                        || BigDataUtils.hasHeavyCells(path)) {
                     final Object handled = handleOversizedImage(img, maxTexSize, path, tracing);
                     if (handled == null) return null; // user chose Abort
                     sources.add(handled);
@@ -832,50 +842,36 @@ public class BigDataLoaderCmd extends ContextCommand {
 
     /** Resolves sources (no texture-size constraint) then opens BDV. */
     private AbstractBigViewer runBdv(final String[] filePaths) {
+        final ResolvedSources resolved = resolveBdvSources(filePaths, null);
+        if (resolved == null) return null; // user chose Abort
         final Bdv bdv = new Bdv();
-        final List<String> deferredPaths = new ArrayList<>(); // need the interactive dialog
-        for (final String path : filePaths) {
-            final Object source;
-            try {
-                source = BigDataUtils.resolvePathToSource(path);
-            } catch (final IllegalArgumentException e) {
-                if (isN5OrZarrDir(path)) {
-                    SNTUtils.log("BDV: headless N5/Zarr discovery failed for '" + path + "' (" + e.getMessage()
-                            + "); will prompt for dataset selection");
-                    deferredPaths.add(path);
-                    continue;
-                }
-                throw e;
-            }
-            if (source instanceof AbstractSpimData<?> spim) {
-                bdv.show(spim, path); // path-aware overload records the dataset path
-            } else if (source instanceof BigDataUtils.N5Sources n5) {
-                bdv.show(n5, path);
-            } else if (source instanceof ImgPlus<?> img) {
-                //noinspection unchecked,rawtypes
-                bdv.show((ImgPlus) img);
-            }
-        }
-        for (final String path : deferredPaths)
-            datasetDialog(path, bdv);
+        showSourcesInBdv(bdv, resolved);
         loadReconstructions(bdv);
         loadMarkers(bdv);
         loadSeeds(bdv);
         return bdv;
     }
 
-    /** BDV counterpart to runBvvWithTracing(final String[] filePaths); */
-    private AbstractBigViewer runBdvWithTracing(final String[] filePaths) {
-        final TracingSetup setup = startTracingSNT(img1File);
-        final Bdv bdv = new Bdv(setup.snt());
+    /**
+     * Resolves {@code filePaths} for BDV, which has no texture-size constraint. Large files that are slow to slice
+     * on demand (see {@link BigDataUtils#hasHeavyCells(String)}) are prompted for (see
+     * {@link #promptHeavyTiffChoice}). This runs before any viewer is created, so that aborting leaves no window
+     * behind
+     *
+     * @param setup the tracing setup, whose primary source is reused for {@code filePaths[0]}, or {@code null}
+     * @return the sources, or {@code null} if the user chose to abort
+     */
+    private ResolvedSources resolveBdvSources(final String[] filePaths, final TracingSetup setup) {
+        final List<Object> sources = new ArrayList<>();
+        final List<String> sourcePaths = new ArrayList<>();
         final List<String> deferredPaths = new ArrayList<>(); // need the interactive dialog
         for (int i = 0; i < filePaths.length; i++) {
             final String path = filePaths[i];
-            final Object source;
+            Object source;
             try {
                 // Reuse filePaths[0]'s already-resolved source (see startTracingSNT) instead of
-                // re-running N5/Zarr discovery a second time for the same container.
-                source = (i == 0 && setup.primarySource() != null) ? setup.primarySource()
+                // re-running N5/Zarr discovery a second time for the same container
+                source = (i == 0 && setup != null && setup.primarySource() != null) ? setup.primarySource()
                         : BigDataUtils.resolvePathToSource(path);
             } catch (final IllegalArgumentException e) {
                 if (isN5OrZarrDir(path)) {
@@ -886,17 +882,126 @@ public class BigDataLoaderCmd extends ContextCommand {
                 }
                 throw e;
             }
+            if (source instanceof ImgPlus<?> img && BigDataUtils.hasHeavyCells(path)) {
+                source = promptHeavyTiffChoice(img, path);
+                if (source == null) return null; // user chose Abort
+            }
+            sources.add(source);
+            sourcePaths.add(path);
+        }
+        return new ResolvedSources(sources, sourcePaths, deferredPaths);
+    }
+
+    /** Adds each resolved source to {@code bdv}, and opens the interactive dialog for deferred N5/Zarr paths */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private void showSourcesInBdv(final Bdv bdv, final ResolvedSources resolved) {
+        for (int i = 0; i < resolved.sources().size(); i++) {
+            final Object source = resolved.sources().get(i);
+            final String path = resolved.paths().get(i);
             if (source instanceof AbstractSpimData<?> spim) {
                 bdv.show(spim, path); // path-aware overload records the dataset path
             } else if (source instanceof BigDataUtils.N5Sources n5) {
                 bdv.show(n5, path);
             } else if (source instanceof ImgPlus<?> img) {
-                //noinspection unchecked,rawtypes
                 bdv.show((ImgPlus) img);
             }
         }
-        for (final String path : deferredPaths)
+        for (final String path : resolved.deferredPaths())
             datasetDialog(path, bdv);
+    }
+
+    /**
+     * Asks the user what to do with a large file that is slow to slice (see {@link BigDataUtils#hasHeavyCells(String)})
+     *
+     * @return {@code img} (open anyway), the converted source, or {@code null} if the user aborted or the
+     * conversion was not possible/failed
+     */
+    private Object promptHeavyTiffChoice(final ImgPlus<?> img, final String path) {
+        final String unavailable = convertUnavailableReason(img, path);
+        final List<ChoiceItem> items = List.of(
+                new ChoiceItem(CONVERT, convertDescription(path), unavailable),
+                new ChoiceItem(OPEN_ANYWAY, "Opens the image as is. Browsing planes works, but orthogonal views and "
+                        + "other slicing are slow.", null),
+                new ChoiceItem(SHOW_ME_HOW, SHOW_ME_HOW_DESCRIPTION, unavailable));
+        final String message = optionsMessage("The image <i>" + GuiUtils.Text.escapeHtml(new File(path).getName())
+                + "</i> " + GuiUtils.Text.escapeHtml(heavyCellsReason(path)) + ".", items);
+        final List<String> choices = availableLabels(items);
+        final String choice = whileSplashHidden(() -> new GuiUtils(null).getChoice(message, "BDV: Large Image",
+                choices.toArray(new String[0]), choices.getFirst()));
+        if (OPEN_ANYWAY.equals(choice)) return img;
+        if (SHOW_ME_HOW.equals(choice)) showConvertRecipe(path);
+        final Object converted = CONVERT.equals(choice) ? convertToOmeZarr(img, path) : null;
+        if (converted == null) cancel("");
+        return converted;
+    }
+
+    /** Description of the {@link #CONVERT} option for the image at {@code path} */
+    private static String convertDescription(final String path) {
+        return "Writes a multi-resolution '" + GuiUtils.Text.escapeHtml(omeZarrName(path)) + "' folder next to the "
+                + "original image and opens it. This may take a while, but the result is streamed from disk, so it "
+                + "opens quickly and needs little memory. Make sure the image's folder is writable and has enough "
+                + "free space." + slowConversionNote(path);
+    }
+
+    /**
+     * The HTML of a prompt listing all the options of {@code items}: those that cannot be chosen are struck through,
+     * together with the reason why
+     *
+     * @param intro HTML introducing the prompt, e.g., why it is shown
+     */
+    private static String optionsMessage(final String intro, final List<ChoiceItem> items) {
+        final StringBuilder message = new StringBuilder("<html><body><div style='width:520px;'>").append(intro)
+                .append("<br><br>What would you like to do? Your options are:<ol>");
+        for (final ChoiceItem item : items) {
+            message.append("<li>");
+            if (item.available()) {
+                message.append("<b>").append(item.label()).append("</b>: ").append(item.description());
+            } else {
+                message.append("<strike><b>").append(item.label()).append("</b></strike>: ")
+                        .append(item.description()).append(" <i>This option is not available: ")
+                        .append(item.unavailableReason()).append("</i>");
+            }
+            message.append("</li>");
+        }
+        return message.append("</ol></div></body></html>").toString();
+    }
+
+    /** The labels of the options of {@code items} that can be chosen, followed by {@link #ABORT} */
+    private static List<String> availableLabels(final List<ChoiceItem> items) {
+        final List<String> choices = new ArrayList<>();
+        for (final ChoiceItem item : items) {
+            if (item.available()) choices.add(item.label());
+        }
+        choices.add(ABORT);
+        return choices;
+    }
+
+    /** HTML warning to append to the description of the conversion, or an empty string if none applies */
+    private static String slowConversionNote(final String path) {
+        final String warning = BigDataUtils.slowConversionWarning(path);
+        return (warning == null) ? "" : "<br><b>Warning:</b> " + GuiUtils.Text.escapeHtml(warning) + ".";
+    }
+
+    /** Opens the conversion recipe in the Script Editor, with {@code path} as its input image */
+    private static void showConvertRecipe(final String path) {
+        try {
+            // The recipe prompts for its input file: here the file is already known
+            final String prompt = "#@ File (label=\"Input image\", style=\"open\") inputFile";
+            final String file = "File inputFile = new File('" + path.replace("\\", "\\\\").replace("'", "\\'") + "')";
+            ScriptInstaller.newScript(ScriptInstaller.loadRecipe(CONVERT_RECIPE).replace(prompt, file),
+                    CONVERT_RECIPE);
+        } catch (final java.io.IOException ex) {
+            errorDialog("Script could not be loaded: " + ex.getMessage());
+        }
+    }
+
+    /** BDV counterpart to runBvvWithTracing(final String[] filePaths); */
+    private AbstractBigViewer runBdvWithTracing(final String[] filePaths) {
+        final TracingSetup setup = startTracingSNT(img1File);
+        final ResolvedSources resolved = resolveBdvSources(filePaths, setup);
+        if (resolved == null) return null; // user chose Abort
+        final Bdv bdv = new Bdv(setup.snt());
+        showSourcesInBdv(bdv, resolved);
         loadReconstructions(bdv);
         loadMarkers(bdv);
         loadSeeds(bdv);
@@ -1283,25 +1388,48 @@ public class BigDataLoaderCmd extends ContextCommand {
     }
 
     /**
-     * Handles an ImgPlus whose spatial dimensions exceed the GPU's 3D texture
-     * limit. Prompts the user to choose between aborting, downsampling, loading at
-     * full resolution as a tiled pyramid (view-only sessions with enough heap), or
-     * converting it to a multi-resolution OME-Zarr that is then opened.
+     * Handles an ImgPlus that BVV cannot display as is: one whose spatial dimensions exceed the GPU's 3D texture
+     * limit, or a large file that is slow to slice (see {@link BigDataUtils#hasHeavyCells(String)}). Prompts the user to
+     * choose between aborting, downsampling, loading at full resolution as a tiled pyramid (view-only sessions with
+     * enough heap), or converting it to a multi-resolution OME-Zarr that is then opened, or to open a script that
+     * does the conversion. A downsampled large file is read into memory, with progress in the splash screen.
+     * Images whose pixel type BVV does not support (anything other than unsigned 8 or 16 bits) are rejected
+     * with a message suggesting BDV, without a prompt
      *
      * @return the (possibly downsampled) source to display, or {@code null} if
-     *         the user chose to abort
+     *         the user chose to abort or the image was rejected
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
     private Object handleOversizedImage(final ImgPlus<?> img, final int maxTexSize, final String path,
                                         final boolean tracing) {
-        final String reason = ImgUtils.exceedsDimension(img, maxTexSize)
-                ? String.format("has spatial dimensions that exceed your GPU's 3D texture limit (%d texels)", maxTexSize)
-                : String.format("has more voxels per channel (%.2f G) than BVV can upload as a single texture (%.2f G)",
-                img.dimension(0) * (double) img.dimension(1) * img.dimension(2) / 1e9,
-                BvvUtils.MAX_SINGLE_TEXTURE_VOXELS / 1e9);
-        final String choice = promptOversizedImageChoice(img, reason, path, tracing);
+        final Object pixelType = img.getType();
+        if (!(pixelType instanceof net.imglib2.type.numeric.integer.UnsignedByteType
+                || pixelType instanceof net.imglib2.type.numeric.integer.UnsignedShortType)) {
+            error("<html><body><div style='width:480px;'>The image <i>" + GuiUtils.Text.escapeHtml(img.getName())
+                    + "</i> has " + pixelType.getClass().getSimpleName() + " pixels, which BVV cannot display: it "
+                    + "only supports unsigned 8-bit and 16-bit images.<br><br>Please open the image with "
+                    + "<b>BDV</b> instead, which supports other pixel types.</div></body></html>");
+            return null;
+        }
+        final boolean heavyCells = BigDataUtils.hasHeavyCells(path);
+        final String reason;
+        if (ImgUtils.exceedsDimension(img, maxTexSize))
+            reason = String.format("has spatial dimensions that exceed your GPU's 3D texture limit (%d texels)",
+                    maxTexSize);
+        else if (ImgUtils.exceedsVoxelCount(img, BvvUtils.MAX_SINGLE_TEXTURE_VOXELS))
+            reason = String.format("has more voxels per channel (%.2f G) than BVV can upload as a single texture "
+                            + "(%.2f G)", img.dimension(0) * (double) img.dimension(1) * img.dimension(2) / 1e9,
+                    BvvUtils.MAX_SINGLE_TEXTURE_VOXELS / 1e9);
+        else
+            reason = heavyCellsReason(path);
+        final String choice = promptOversizedImageChoice(img, reason, path, tracing, heavyCells);
 
         if (choice == null || ABORT.equals(choice)) {
+            cancel("");
+            return null;
+        }
+        if (SHOW_ME_HOW.equals(choice)) {
+            showConvertRecipe(path);
             cancel("");
             return null;
         }
@@ -1318,15 +1446,40 @@ public class BigDataLoaderCmd extends ContextCommand {
             try {
                 return BvvUtils.buildTiledPyramid((ImgPlus) img, 3);
             } catch (final OutOfMemoryError oom) {
-                new GuiUtils(null).error(SNTUtils.reportOutOfMemory(
+                errorDialog(SNTUtils.reportOutOfMemory(
                         "loading '" + img.getName() + "' at full resolution",
                         "Downsampling instead. Increase the memory available to SNT to avoid this", oom, false));
             }
         }
-        return ImgUtils.downsampleToFit((ImgPlus) img, maxTexSize, BvvUtils.MAX_SINGLE_TEXTURE_VOXELS);
+        long maxVoxels = BvvUtils.MAX_SINGLE_TEXTURE_VOXELS;
+        boolean memoryBound = false;
+        if (BigDataUtils.isLargeLocalFile(path)) {
+            // Cap the volume so that all channels/frames can be preloaded (with progress) in 45% of the heap
+            long nonSpatial = 1;
+            for (int d = 0; d < img.numDimensions(); d++) {
+                final var type = img.axis(d).type();
+                if (type == Axes.CHANNEL || type == Axes.TIME) nonSpatial *= img.dimension(d);
+            }
+            final double bytesPerVoxel = Math.ceil(((RealType<?>) img.firstElement()).getBitsPerPixel() / 8.0);
+            final long memVoxels = (long) (Runtime.getRuntime().maxMemory() * 0.45 / (nonSpatial * bytesPerVoxel));
+            memoryBound = memVoxels < maxVoxels;
+            maxVoxels = Math.min(maxVoxels, memVoxels);
+        }
+        final ImgPlus<?> downsampled = ImgUtils.downsampleToFit((ImgPlus) img, maxTexSize, maxVoxels);
+        // A downsampled view of a lazily-read TIFF reads (nearly) the whole file once BVV renders it, which freezes
+        // the viewer with no feedback: read it here instead, plane by plane, with progress in the splash screen
+        if (!BigDataUtils.isLargeLocalFile(path)) return downsampled;
+        final ImgPlus<?> loaded = ImgUtils.loadIntoMemory((ImgPlus) downsampled, GuiUtils::setSplashMessage);
+        if (memoryBound && downsampled != img) {
+            GuiUtils.setSplashMessage("Downsampled to fit in memory. Increase max memory for finer detail");
+        }
+        return loaded;
     }
 
-    /** An option of the prompt of {@link #promptOversizedImageChoice}; {@code unavailableReason} is null if it can be chosen */
+    /**
+     * An option of the prompts of {@link #promptOversizedImageChoice} and {@link #promptHeavyTiffChoice};
+     * {@code unavailableReason} is null if it can be chosen
+     */
     private record ChoiceItem(String label, String description, String unavailableReason) {
         boolean available() {
             return unavailableReason == null;
@@ -1341,10 +1494,12 @@ public class BigDataLoaderCmd extends ContextCommand {
      * @param reason  why the image is too large, to complete the sentence "The image ... "
      * @param path    the path of the image (where a converted copy would be written)
      * @param tracing whether the image is also being used for tracing
+     * @param heavyCells whether {@code path} is a large file that is slow to slice (see
+     *                   {@link BigDataUtils#hasHeavyCells(String)}), in which case converting it is preselected
      * @return the label of the chosen option, or {@code null} if the prompt was dismissed
      */
     private String promptOversizedImageChoice(final ImgPlus<?> img, final String reason, final String path,
-                                              final boolean tracing) {
+                                              final boolean tracing, final boolean heavyCells) {
         final boolean layoutOk = hasSupportedLayout(img);
         final String fullResDescription = layoutOk
                 ? String.format("Loads every voxel into memory as a tiled, multi-resolution pyramid. Needs ~%s of "
@@ -1356,42 +1511,20 @@ public class BigDataLoaderCmd extends ContextCommand {
                 new ChoiceItem(DOWNSAMPLE, "Shrinks the image so that it fits in a single texture. Opens quickly, but "
                         + "fine detail is lost.", null),
                 new ChoiceItem(FULL_RES, fullResDescription, fullResUnavailableReason(img, tracing)),
-                new ChoiceItem(CONVERT, "Writes a multi-resolution '" + GuiUtils.Text.escapeHtml(omeZarrName(path))
-                        + "' folder next to the original image and opens it. May take several minutes, but the result is "
-                        + "streamed from disk, so it opens quickly and needs little memory.",
-                        convertUnavailableReason(img, path)));
-
-        final StringBuilder message = new StringBuilder("<html><body><div style='width:520px;'>")
-                .append("The image <i>").append(GuiUtils.Text.escapeHtml(img.getName())).append("</i> ")
-                .append(GuiUtils.Text.escapeHtml(reason)).append(".<br><br>")
-                .append("What would you like to do? Your options are:<ol>");
-        for (final ChoiceItem item : items) {
-            message.append("<li>");
-            if (item.available()) {
-                message.append("<b>").append(item.label()).append("</b>: ").append(item.description());
-            } else {
-                message.append("<strike><b>").append(item.label()).append("</b></strike>: ")
-                        .append(item.description()).append(" <i>This option is not available: ")
-                        .append(item.unavailableReason()).append("</i>");
-            }
-            message.append("</li>");
-        }
-        message.append("</ol></div></body></html>");
-
-        final List<String> choices = new ArrayList<>();
-        for (final ChoiceItem item : items) {
-            if (item.available()) choices.add(item.label());
-        }
-        choices.add(ABORT);
-        // See confirmPyramidOrAbort(): the loading splash screen can end up rendered on top of this
-        // dialog, so hide it for the duration of the prompt and restore it afterward
-        SNTUtils.setIsLoading(false, true);
-        try {
-            return new GuiUtils(null).getChoice(message.toString(), "BVV: Volume Too Large",
-                    choices.toArray(new String[0]), DOWNSAMPLE);
-        } finally {
-            SNTUtils.setIsLoading(true, true);
-        }
+                new ChoiceItem(CONVERT, convertDescription(path), convertUnavailableReason(img, path)),
+                new ChoiceItem(SHOW_ME_HOW, SHOW_ME_HOW_DESCRIPTION, convertUnavailableReason(img, path)));
+        String intro = "The image <i>" + GuiUtils.Text.escapeHtml(img.getName()) + "</i> "
+                + GuiUtils.Text.escapeHtml(reason) + ".";
+        if (heavyCells && !reason.equals(heavyCellsReason(path)))
+            intro += "<br><br>The file also " + GuiUtils.Text.escapeHtml(BigDataUtils.heavyCellsDescription(path))
+                    + ".";
+        final String message = optionsMessage(intro, items);
+        final List<String> choices = availableLabels(items);
+        final String preselected = (heavyCells && choices.contains(CONVERT)) ? CONVERT
+                : choices.contains(DOWNSAMPLE) ? DOWNSAMPLE : choices.getFirst();
+        // See confirmPyramidOrAbort(): the loading splash screen can end up rendered on top of this dialog
+        return whileSplashHidden(() -> new GuiUtils(null).getChoice(message, "BVV: Volume Too Large",
+                choices.toArray(new String[0]), preselected));
     }
 
     /**
@@ -1449,13 +1582,18 @@ public class BigDataLoaderCmd extends ContextCommand {
                 + ".ome.zarr";
     }
 
-    /** Best-effort recursive deletion of a (partial) output directory */
-    private static void deleteQuietly(final File dir) {
+    /**
+     * Best-effort recursive deletion of a (partial) output directory
+     *
+     * @return true if {@code dir} no longer exists
+     */
+    private static boolean deleteQuietly(final File dir) {
         try (final java.util.stream.Stream<java.nio.file.Path> paths = java.nio.file.Files.walk(dir.toPath())) {
             paths.sorted(java.util.Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
         } catch (final Exception ignored) {
-            // nothing to do
+            // reported through the return value
         }
+        return !dir.exists();
     }
 
     /**
@@ -1484,21 +1622,57 @@ public class BigDataLoaderCmd extends ContextCommand {
             if (resolved instanceof BigDataUtils.N5Sources n5
                     && (n5.sources().isEmpty() || n5.sources().getFirst().getSpimSource().getNumMipmapLevels() > 1))
                 return resolved;
-            GuiUtils.errorPrompt("'" + out.getName() + "' was written but could not be read back as a "
-                    + "multi-resolution image. Please report this issue.", true);
+            errorDialog("'" + out.getName() + "' was written but could not be read back as a "
+                    + "multi-resolution image. Please report this issue.");
         } catch (final Exception | OutOfMemoryError e) {
             SNTUtils.error("BVV: OME-Zarr conversion failed", e instanceof Exception ex ? ex : new RuntimeException(e),
                     false);
-            deleteQuietly(out); // do not leave a partial container behind
-            GuiUtils.errorPrompt("Conversion failed: " + GuiUtils.friendlyErrorMessage(e), true);
+            final boolean removed = deleteQuietly(out); // do not leave a partial container behind
+            errorDialog("<HTML><div style='width:480px;'>Conversion failed: "
+                    + GuiUtils.Text.escapeHtml(GuiUtils.friendlyErrorMessage(e))
+                    + (removed ? "" : "<br><br>The incomplete output could not be removed. You may want to delete it "
+                    + "manually:<br>" + GuiUtils.Text.escapeHtml(out.getAbsolutePath())) + "</div></HTML>");
         }
         return null;
     }
 
 
     private void error(final String msg) {
-        GuiUtils.errorPrompt(msg, true);
+        errorDialog(msg);
         cancel("");
+    }
+
+    private static final String SHOW_ME_HOW_DESCRIPTION = "Opens a script in the Script Editor that converts the "
+            + "image to OME-Zarr, for you to run or adapt. Nothing is loaded here.";
+
+    /** Why a large file is prompted for, to complete the sentence "The image ... " */
+    private static String heavyCellsReason(final String path) {
+        return "is a large file and " + BigDataUtils.heavyCellsDescription(path);
+    }
+
+    /** Whether run() has opened the loading splash screen and not closed it yet */
+    private static volatile boolean splashShowing;
+
+    /**
+     * Runs {@code dialog} with the loading splash screen hidden, as it is always on top of other windows. Does
+     * nothing special if run() has no splash showing (the splash is reference-counted: restoring it then would
+     * open one that nothing closes)
+     */
+    private static <T> T whileSplashHidden(final java.util.function.Supplier<T> dialog) {
+        if (!splashShowing) return dialog.get();
+        SNTUtils.setIsLoading(false, true);
+        try {
+            return dialog.get();
+        } finally {
+            SNTUtils.setIsLoading(true, true);
+        }
+    }
+
+    private static void errorDialog(final String msg) {
+        whileSplashHidden(() -> {
+            GuiUtils.errorPrompt(msg, true);
+            return null;
+        });
     }
 
 }

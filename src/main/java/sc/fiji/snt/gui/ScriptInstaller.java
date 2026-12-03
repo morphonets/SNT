@@ -627,9 +627,16 @@ public class ScriptInstaller {
 	}
 
 	public static void newScript(final String contents, final String scriptNameWithExtension) {
-		final TextEditor ed = getSharedEditor(SNTUtils.getContext());
-		ed.createNewDocument(scriptNameWithExtension, contents);
-		SwingUtilities.invokeLater(() -> ed.setVisible(true));
+		final Runnable show = () -> {
+			final TextEditor ed = getSharedEditor(SNTUtils.getContext());
+			ed.createNewDocument(scriptNameWithExtension, contents);
+			ed.setVisible(true);
+		};
+		if (SwingUtilities.isEventDispatchThread()) {
+			show.run();
+		} else {
+			SwingUtilities.invokeLater(show);
+		}
 	}
 
 	private static final String RECIPES_DIR = "script_templates/Neuroanatomy/Recipes/";

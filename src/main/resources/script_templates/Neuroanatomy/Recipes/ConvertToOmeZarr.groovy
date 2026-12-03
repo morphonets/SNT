@@ -18,6 +18,7 @@ import net.imagej.Dataset
 import net.imagej.ImgPlus
 import net.imagej.axis.Axes
 import sc.fiji.snt.SNTPrefs
+import sc.fiji.snt.util.BigDataUtils
 import sc.fiji.snt.util.ImgUtils
 
 
@@ -35,16 +36,24 @@ if (!parentDir.canWrite()) {
 
 // -------- Load source image --------
 println "Opening: ${inputFile}"
-def opened
+def imgPlus
 try {
-    opened = ioService.open(inputFile.absolutePath)
+    if (BigDataUtils.isLargeLocalFile(inputFile.absolutePath)) {
+        // The default reader loads an image into memory whenever it seems to fit in the heap (and blocks for minutes)
+        println "Large file: pixels are read on demand instead of being loaded into memory"
+        def slowWarning = BigDataUtils.slowConversionWarning(inputFile.absolutePath)
+        if (slowWarning) println "WARNING: ${slowWarning}"
+        imgPlus = ImgUtils.openLazy(inputFile.absolutePath)
+    } else {
+        def opened = ioService.open(inputFile.absolutePath)
+        imgPlus = (opened instanceof Dataset) ? ((Dataset) opened).getImgPlus() : opened
+    }
 } catch (Exception e) {
     throw new IOException("Failed to open image: ${inputFile}\n" +
         "The file may be corrupted or in an unsupported format.\nDetails: ${e.message}", e)
 }
-def imgPlus = (opened instanceof Dataset) ? ((Dataset) opened).getImgPlus() : opened
 if (!(imgPlus instanceof ImgPlus))
-    throw new IllegalArgumentException("Unsupported type: " + opened.getClass().getName())
+    throw new IllegalArgumentException("Could not open (unsupported type): ${inputFile}")
 println "Image: ${ImgUtils.axisReport(imgPlus)}"
 
 restoreSpatialUnit(imgPlus, inputFile) // TODO: may not ne needed

@@ -1604,6 +1604,189 @@ public class ImgUtils {
     }
 
     /**
+     * Opens an image file lazily: pixel data is read from disk on demand, one cell (a strip or tile of the
+     * file, or a band of rows for other formats) at a time, instead of being loaded into the heap. Unlike
+     * {@link #open(String)}, which lets SCIFIO read the whole file into memory whenever it estimates that it fits
+     * in the heap, this always returns a cell-backed image. Meant for very
+     * large files (see {@link BigDataUtils#isLargeLocalFile(String)})
+     *
+     * @param filePath path to a local image file
+     * @return a lazily-loaded ImgPlus, or null if opening fails
+     */
+    public static ImgPlus<?> openLazy(final String filePath) {
+        if (filePath == null || filePath.isEmpty())
+            throw new IllegalArgumentException("File path cannot be null or empty");
+        try {
+            final Context context = SNTUtils.getContext();
+            final DatasetIOService dio = context.getService(DatasetIOService.class);
+            if (dio == null)
+                throw new IllegalStateException("DatasetIOService not available");
+            // Same config as DatasetIOService#open(String), but with cells instead of PLANAR, which reads
+            // everything into the heap whenever the dataset is estimated to fit
+            final io.scif.config.SCIFIOConfig config = new io.scif.config.SCIFIOConfig(context)
+                    .imgOpenerSetIndex(0)
+                    .imgOpenerSetComputeMinMax(false)
+                    .imgOpenerSetImgModes(io.scif.config.SCIFIOConfig.ImgMode.CELL);
+            SNTUtils.log("Opening lazily: " + filePath);
+            ImgPlus<?> imgPlus = dio.open(filePath, config).getImgPlus();
+            final String lower = filePath.toLowerCase();
+            final ImgPlus<?> stack = (lower.endsWith(".tif") || lower.endsWith(".tiff"))
+                    ? imageJBigTiff(filePath, imgPlus) : null;
+            if (stack != null) imgPlus = stack;
+            SNTUtils.log("Opened as " + imgPlus.getImg().getClass().getSimpleName());
+            SNTUtils.log(axisReport(imgPlus));
+            return imgPlus;
+        } catch (final IOException e) {
+            SNTUtils.error("Failed to open: " + filePath, e);
+            return null;
+        }
+    }
+
+    /**
+     * ImageJ stores hyperstacks larger than 4GB as a single IFD followed by all the planes, back to back
+     * ("images=N" in its description). SCIFIO expects one IFD per plane: it reports the right dimensions, but
+     * fails to read any plane other than the first. This detects such files and returns an image with the same
+     * metadata as {@code scifioImg}, whose cells (one plane each) are read directly from the file
+     *
+     * @param path      path to the TIFF file
+     * @param scifioImg the image SCIFIO opened for {@code path}, used as template for dimensions and calibration
+     * @return the readable image, or null if {@code path} is not such a file (or has an unsupported layout)
+     */
+    private static ImgPlus<?> imageJBigTiff(final String path, final ImgPlus<?> scifioImg) {
+        final long dataOffset;
+        final int bits;
+        final boolean little;
+        final int sampleFormat;
+        try (final io.scif.formats.tiff.TiffParser parser = new io.scif.formats.tiff.TiffParser(
+                SNTUtils.getContext(), new org.scijava.io.location.FileLocation(path))) {
+            if (!parser.isValidHeader()) return null;
+            final io.scif.formats.tiff.IFD ifd = parser.getFirstIFD();
+            final String comment = ifd.getComment();
+            if (comment == null || !comment.startsWith("ImageJ=")) return null;
+            final java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?m)^images=(\\d+)").matcher(comment);
+            if (!m.find() || Long.parseLong(m.group(1)) < 2) return null;
+            // Regular ImageJ files have one IFD per plane and are read fine by SCIFIO
+            if (parser.getIFDOffsets().length >= Long.parseLong(m.group(1))) return null;
+            final long[] strips = ifd.getStripOffsets();
+            if (strips.length != 1 || ifd.getSamplesPerPixel() != 1
+                    || ifd.getCompression() != io.scif.formats.tiff.TiffCompression.UNCOMPRESSED)
+                return null;
+            dataOffset = strips[0];
+            bits = ifd.getBitsPerSample()[0];
+            little = ifd.isLittleEndian();
+            sampleFormat = ifd.getIFDIntValue(io.scif.formats.tiff.IFD.SAMPLE_FORMAT, 1);
+            if (ifd.getImageWidth() != scifioImg.dimension(scifioImg.dimensionIndex(net.imagej.axis.Axes.X))
+                    || ifd.getImageLength() != scifioImg.dimension(scifioImg.dimensionIndex(net.imagej.axis.Axes.Y)))
+                return null;
+        } catch (final IOException | io.scif.FormatException | RuntimeException e) {
+            SNTUtils.log("Could not check for the ImageJ big TIFF layout: " + e.getMessage());
+            return null;
+        }
+        final int xDim = scifioImg.dimensionIndex(net.imagej.axis.Axes.X);
+        final int yDim = scifioImg.dimensionIndex(net.imagej.axis.Axes.Y);
+        final int cDim = scifioImg.dimensionIndex(net.imagej.axis.Axes.CHANNEL);
+        final int zDim = scifioImg.dimensionIndex(net.imagej.axis.Axes.Z);
+        final int tDim = scifioImg.dimensionIndex(net.imagej.axis.Axes.TIME);
+        // Planes are stored in ImageJ's order (C fastest, then Z, then T): no other axes are supported
+        for (int d = 0; d < scifioImg.numDimensions(); d++) {
+            if (d != xDim && d != yDim && d != cDim && d != zDim && d != tDim) return null;
+        }
+        final int[] order = {cDim, zDim, tDim};
+        final long[] counts = new long[3];
+        for (int i = 0; i < 3; i++)
+            counts[i] = (order[i] < 0) ? 1 : scifioImg.dimension(order[i]);
+        final PlaneReader reader = new PlaneReader(path, dataOffset, scifioImg.dimension(xDim),
+                scifioImg.dimension(yDim), bits / 8, little, order, counts);
+        final ImgPlus<?> result;
+        if (bits == 8) result = cellsFromPlanes(scifioImg, new net.imglib2.type.numeric.integer.UnsignedByteType(),
+                reader, xDim, yDim);
+        else if (bits == 16 && sampleFormat != 2) result = cellsFromPlanes(scifioImg,
+                new net.imglib2.type.numeric.integer.UnsignedShortType(), reader, xDim, yDim);
+        else if (bits == 16) result = cellsFromPlanes(scifioImg, new net.imglib2.type.numeric.integer.ShortType(),
+                reader, xDim, yDim);
+        else if (bits == 32 && sampleFormat == 3) result = cellsFromPlanes(scifioImg,
+                new net.imglib2.type.numeric.real.FloatType(), reader, xDim, yDim);
+        else return null;
+        SNTUtils.log("ImageJ big TIFF: reading " + counts[0] * counts[1] * counts[2] + " planes directly");
+        return result;
+    }
+
+    /** Reads the planes of an ImageJ big TIFF, which are stored back to back after the first strip */
+    private record PlaneReader(String path, long dataOffset, long width, long height, int bytesPerPixel,
+                               boolean littleEndian, int[] order, long[] counts) {
+
+        /** Index of the plane whose cell starts at {@code min}, in ImageJ's order */
+        long planeIndex(final net.imglib2.Interval cell) {
+            long index = 0;
+            long stride = 1;
+            for (int i = 0; i < order.length; i++) {
+                if (order[i] >= 0) index += cell.min(order[i]) * stride;
+                stride *= counts[i];
+            }
+            return index;
+        }
+
+        /** Reads the plane into {@code target}, a byte, short or float array of width*height elements */
+        void read(final long plane, final Object target) throws IOException {
+            final long planeBytes = width * height * bytesPerPixel;
+            final java.nio.ByteBuffer bytes = (target instanceof byte[] b) ? java.nio.ByteBuffer.wrap(b)
+                    : java.nio.ByteBuffer.allocate((int) planeBytes);
+            try (final java.nio.channels.FileChannel ch = java.nio.channels.FileChannel.open(
+                    java.nio.file.Path.of(path), java.nio.file.StandardOpenOption.READ)) {
+                final long start = dataOffset + plane * planeBytes;
+                while (bytes.hasRemaining()) {
+                    if (ch.read(bytes, start + bytes.position()) < 0)
+                        throw new java.io.EOFException("Plane " + plane + " is beyond the end of " + path);
+                }
+            }
+            bytes.flip();
+            bytes.order(littleEndian ? java.nio.ByteOrder.LITTLE_ENDIAN : java.nio.ByteOrder.BIG_ENDIAN);
+            if (target instanceof short[] s) bytes.asShortBuffer().get(s);
+            else if (target instanceof float[] f) bytes.asFloatBuffer().get(f);
+        }
+    }
+
+    /** An image with the axes and name of {@code template} and one plane per cell, loaded on demand by {@code reader} */
+    private static <T extends net.imglib2.type.NativeType<T>> ImgPlus<T> cellsFromPlanes(final ImgPlus<?> template,
+            final T type, final PlaneReader reader, final int xDim, final int yDim) {
+        final int[] cellDims = new int[template.numDimensions()];
+        java.util.Arrays.fill(cellDims, 1);
+        cellDims[xDim] = (int) template.dimension(xDim);
+        cellDims[yDim] = (int) template.dimension(yDim);
+        final net.imglib2.cache.img.CellLoader<T> loader = cell -> reader.read(reader.planeIndex(cell),
+                cell.update(null).getCurrentStorageArray());
+        final net.imglib2.img.Img<T> img = new net.imglib2.cache.img.ReadOnlyCachedCellImgFactory().create(
+                template.dimensionsAsLongArray(), type, loader,
+                net.imglib2.cache.img.ReadOnlyCachedCellImgOptions.options().cellDimensions(cellDims));
+        // Not the (Img, ImgPlusMetadata) constructor: it asks the template for its color tables, which makes
+        // SCIFIO read a plane
+        final net.imagej.axis.CalibratedAxis[] axes = new net.imagej.axis.CalibratedAxis[template.numDimensions()];
+        for (int d = 0; d < axes.length; d++)
+            axes[d] = template.axis(d).copy();
+        return new ImgPlus<>(img, template.getName(), axes);
+    }
+
+    /**
+     * Size of the cells of the image {@link #openLazy} returns for a local TIFF file. SCIFIO uses the strips (or
+     * tiles) of the file as cells, and loads each one whole (a strip is typically a few rows, but some writers, such
+     * as ImageJ, store each plane as a single strip). Only the first image file directory is parsed
+     *
+     * @param path path to the TIFF file
+     * @return the size in bytes of an uncompressed cell, or -1 if it could not be determined
+     */
+    public static long tiffCellBytes(final String path) {
+        try (final io.scif.formats.tiff.TiffParser parser = new io.scif.formats.tiff.TiffParser(
+                SNTUtils.getContext(), new org.scijava.io.location.FileLocation(path))) {
+            if (!parser.isValidHeader()) return -1;
+            final io.scif.formats.tiff.IFD ifd = parser.getFirstIFD();
+            return ifd.getTileWidth() * ifd.getTileLength() * ifd.getSamplesPerPixel() * ifd.getBytesPerSample()[0];
+        } catch (final IOException | io.scif.FormatException | RuntimeException e) {
+            SNTUtils.log("Could not read TIFF header of '" + path + "': " + e.getMessage());
+            return -1;
+        }
+    }
+
+    /**
      * Downsamples an {@link ImgPlus} so that no spatial dimension exceeds
      * {@code maxDimSize}. Only spatial axes (X, Y, Z) are downsampled;
      * Channel and Time axes are left untouched.
@@ -1694,6 +1877,50 @@ public class ImgUtils {
         sb.append(']');
         SNTUtils.log(sb.toString());
         return result;
+    }
+
+    /**
+     * Copies {@code imgPlus} into memory one plane (Z) at a time, reporting progress. Meant for images whose pixels
+     * are expensive to read (e.g., a downsampled view of a lazily-loaded TIFF): viewers would otherwise read them
+     * while rendering, with no feedback. Nothing is copied if the result would not comfortably fit in the heap
+     *
+     * @param imgPlus  the image to copy
+     * @param progress receives a message after each plane (may be null)
+     * @param <T>      pixel type
+     * @return the in-memory copy, or {@code imgPlus} itself if it has no Z axis or is too large to hold in memory
+     */
+    public static <T extends RealType<T>> ImgPlus<T> loadIntoMemory(final ImgPlus<T> imgPlus,
+                                                                    final java.util.function.Consumer<String> progress) {
+        final int zDim = imgPlus.dimensionIndex(Axes.Z);
+        final T type = imgPlus.getType();
+        final double bytes = (double) Intervals.numElements(imgPlus) * Math.ceil(type.getBitsPerPixel() / 8.0);
+        if (zDim < 0 || bytes > Runtime.getRuntime().maxMemory() / 2.0) {
+            SNTUtils.log("ImgUtils.loadIntoMemory: left as is (" + SNTUtils.formatBytes((long) bytes) + " of "
+                    + SNTUtils.formatBytes(Runtime.getRuntime().maxMemory()) + " max heap)");
+            if (progress != null) progress.accept("Opening '" + imgPlus.getName()
+                    + "': too large to load in advance, this may take a while...");
+            return imgPlus;
+        }
+        final int n = imgPlus.numDimensions();
+        final long[] dims = imgPlus.dimensionsAsLongArray();
+        // Dimensions only: given an Img, the factory of that image is returned, which cannot create new images if
+        // the source is a lazy (e.g., SCIFIO) one
+        final Img<T> target = net.imglib2.util.Util.getSuitableImgFactory(new net.imglib2.FinalDimensions(dims), type)
+                .create(dims);
+        for (long z = 0; z < dims[zDim]; z++) {
+            if (progress != null) progress.accept(String.format(Locale.US, "Loading '%s': plane %d/%d",
+                    imgPlus.getName(), z + 1, dims[zDim]));
+            final long[] min = new long[n];
+            final long[] max = new long[n];
+            for (int d = 0; d < n; d++) max[d] = dims[d] - 1;
+            min[zDim] = max[zDim] = z;
+            LoopBuilder.setImages(Views.interval(imgPlus, min, max), Views.interval(target, min, max))
+                    .multiThreaded().forEachPixel((a, b) -> b.set(a));
+        }
+        final CalibratedAxis[] axes = new CalibratedAxis[n];
+        for (int d = 0; d < n; d++)
+            axes[d] = imgPlus.axis(d).copy();
+        return new ImgPlus<>(target, imgPlus.getName(), axes);
     }
 
     private static double spatialVoxels(final ImgPlus<?> imgPlus, final long[] steps) {
@@ -1969,8 +2196,14 @@ public class ImgUtils {
             }
             writeOmeNgffMetadata(n5, img, levelDims, hasC, hasTime);
         } finally {
-            // After a failure other blocks may still be queued: stop them before the writer is closed
+            // After a failure other blocks may still be queued: stop them before the writer is closed, and wait
+            // (bounded: a write blocked on a lost mount may never return) so that none outlives a cleanup
             exec.shutdownNow();
+            try {
+                exec.awaitTermination(30, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (final InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
             n5.close();
         }
     }
@@ -1999,7 +2232,7 @@ public class ImgUtils {
     private static final boolean OME_ZARR_SHARDING = true;
 
     /** Target edge length (voxels) of the shards of exported OME-Zarr arrays */
-    private static final int OME_ZARR_SHARD_SIZE = 256;
+    static final int OME_ZARR_SHARD_SIZE = 256;
 
     /** Arrays with fewer chunks than this are not sharded (the number of files is not a concern) */
     private static final int OME_ZARR_MIN_CHUNKS_FOR_SHARDING = 1000;
