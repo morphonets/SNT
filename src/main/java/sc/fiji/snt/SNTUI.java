@@ -2808,18 +2808,27 @@ public class SNTUI extends JDialog {
         plugin.updateTracingViewers(false);
     }
 
+    static final String COLOR_ANNOTATIONS = "Canvas annotations";
+    static final String COLOR_FILLS = "Fills";
+    static final String COLOR_TEMPORARY = "Temporary paths";
+    static final String COLOR_UNCONFIRMED = "Unconfirmed paths";
+
     private JPanel extraColorsPanel() {
 
         final InteractiveTracerCanvas canvas = plugin.getXYCanvas();
 
         // map for JComboBox
         final LinkedHashMap<String, Color> hm = new LinkedHashMap<>();
-        hm.put("Canvas annotations", (canvas == null) ? null : canvas.getAnnotationsColor());
-        hm.put("Fills", (canvas == null) ? null : canvas.getFillColor());
-        hm.put("Temporary paths", (canvas == null) ? null : canvas.getTemporaryPathColor());
-        hm.put("Unconfirmed paths", (canvas == null) ? null : canvas.getUnconfirmedPathColor());
-        // make a copy of map to hold default colors (i.e., before user changes them)
-        final HashMap<String, Color> hmDef = new HashMap<>(hm);
+        hm.put(COLOR_ANNOTATIONS, (canvas == null) ? null : canvas.getAnnotationsColor());
+        hm.put(COLOR_FILLS, (canvas == null) ? null : canvas.getFillColor());
+        hm.put(COLOR_TEMPORARY, (canvas == null) ? null : canvas.getTemporaryPathColor());
+        hm.put(COLOR_UNCONFIRMED, (canvas == null) ? null : canvas.getUnconfirmedPathColor());
+        // defaults must not be read from canvases: those may hold persisted user colors
+        final HashMap<String, Color> hmDef = new HashMap<>();
+        hmDef.put(COLOR_ANNOTATIONS, GuiUtils.Colors.warningColor());
+        hmDef.put(COLOR_FILLS, new Color(0, 128, 0));
+        hmDef.put(COLOR_TEMPORARY, Color.RED);
+        hmDef.put(COLOR_UNCONFIRMED, Color.CYAN);
         // assemble JComboBox, color chooser button, and reset button
         final JComboBox<String> colorChoice = new JComboBox<>();
         for (final Entry<String, Color> entry : hm.entrySet())
@@ -2863,12 +2872,14 @@ public class SNTUI extends JDialog {
     }
 
     private void setColor(final String selectedKey, final Color newColor) {
+        // persist so that colors survive canvas rebuilds and restarts
+        plugin.getPrefs().setCanvasColor(selectedKey, newColor);
         switch (selectedKey) {
-            case "Canvas annotations":
+            case COLOR_ANNOTATIONS:
                 plugin.setAnnotationsColorAllPanes(newColor);
                 plugin.updateTracingViewers(false);
                 break;
-            case "Fills":
+            case COLOR_FILLS:
                 plugin.getXYCanvas().setFillColor(newColor);
                 if (!plugin.getSinglePane()) {
                     plugin.getZYCanvas().setFillColor(newColor);
@@ -2876,7 +2887,7 @@ public class SNTUI extends JDialog {
                 }
                 plugin.updateTracingViewers(false);
                 break;
-            case "Unconfirmed paths":
+            case COLOR_UNCONFIRMED:
                 plugin.getXYCanvas().setUnconfirmedPathColor(newColor);
                 if (!plugin.getSinglePane()) {
                     plugin.getZYCanvas().setUnconfirmedPathColor(newColor);
@@ -2884,7 +2895,7 @@ public class SNTUI extends JDialog {
                 }
                 plugin.updateTracingViewers(true);
                 break;
-            case "Temporary paths":
+            case COLOR_TEMPORARY:
                 plugin.getXYCanvas().setTemporaryPathColor(newColor);
                 if (!plugin.getSinglePane()) {
                     plugin.getZYCanvas().setTemporaryPathColor(newColor);

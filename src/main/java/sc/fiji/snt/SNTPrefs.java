@@ -123,6 +123,7 @@ public class SNTPrefs { // TODO: Adopt PrefService
 	private static final String NEXT_IMG_FILTER_KEY = "tracing.snt.nextimg";
 	private static final String FAST_CROP_MATERIALIZATION_KEY = "tracing.snt.fastcropmat";
 	private static final String FIRST_RUN_KEY = "tracing.snt.firstrun";
+	private static final String CANVAS_COLOR_PREFIX = "snt.canvascolor.";
 
 	/** recent directory */
 	private static File recentDir;
@@ -217,6 +218,32 @@ public class SNTPrefs { // TODO: Adopt PrefService
 	 */
 	public void set(final String key, final boolean defaultValue) {
 		prefService.put(SNTPrefs.class, key, defaultValue);
+	}
+
+	/**
+	 * Gets a persisted canvas color (e.g., "Temporary paths").
+	 *
+	 * @param id the color identifier
+	 * @return the stored color, or null if unset (i.e., default applies)
+	 */
+	public Color getCanvasColor(final String id) {
+		final String s = get(CANVAS_COLOR_PREFIX + id, null);
+		if (s == null) return null;
+		try {
+			return SNTColor.fromString(s);
+		} catch (final RuntimeException ignored) {
+			return null;
+		}
+	}
+
+	/**
+	 * Persists a canvas color.
+	 *
+	 * @param id the color identifier
+	 * @param color the color to store. Null clears the stored value
+	 */
+	public void setCanvasColor(final String id, final Color color) {
+		set(CANVAS_COLOR_PREFIX + id, (color == null) ? null : SNTColor.colorToString(color));
 	}
 
 	/**

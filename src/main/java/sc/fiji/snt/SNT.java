@@ -2031,7 +2031,18 @@ public class SNT extends MultiDThreePanes implements
 	/* This overrides the method in ThreePanes... */
 	@Override
 	public InteractiveTracerCanvas createCanvas(final ImagePlus imagePlus, final int plane) {
-		return new InteractiveTracerCanvas(imagePlus, this, plane, pathAndFillManager);
+		final InteractiveTracerCanvas canvas = new InteractiveTracerCanvas(imagePlus, this, plane,
+				pathAndFillManager);
+		// Canvases are rebuilt when images/panes change: reapply user-defined colors
+		Color c = prefs.getCanvasColor(SNTUI.COLOR_ANNOTATIONS);
+		if (c != null) canvas.setAnnotationsColor(c);
+		c = prefs.getCanvasColor(SNTUI.COLOR_FILLS);
+		if (c != null) canvas.setFillColor(c);
+		c = prefs.getCanvasColor(SNTUI.COLOR_TEMPORARY);
+		if (c != null) canvas.setTemporaryPathColor(c);
+		c = prefs.getCanvasColor(SNTUI.COLOR_UNCONFIRMED);
+		if (c != null) canvas.setUnconfirmedPathColor(c);
+		return canvas;
 	}
 
 	protected void dispose() {
