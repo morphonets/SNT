@@ -49,6 +49,9 @@ public class NotesUI {
 
     private final SNTUI sntui;
     private final SNTEditorPane editor;
+    private GuiUtils.Tables.DetachableTable detacher;
+    private JPanel panel;
+    private GridBagConstraints editorGbc;
 
 
     /**
@@ -89,11 +92,21 @@ public class NotesUI {
         gbc.gridy++;
         gbc.weighty = 0.95;
         container.add(editor.getScrollPane(), gbc);
+        panel = container;
+        editorGbc = (GridBagConstraints) gbc.clone();
+        detacher = new GuiUtils.Tables.DetachableTable(editor.getScrollPane(), "Notepad",
+                this::redockEditor, new Dimension(600, 500));
         // Drag-and-drop. SNTUI's dialog-wide FileDrop recursively overrides the drop
         // targets of all its children, so install ours last
         SwingUtilities.invokeLater(() -> new FileDrop(editor.getScrollPane(),
                 files -> SwingUtilities.invokeLater(() -> handleDroppedFiles(files))));
         return container;
+    }
+
+    private void redockEditor() {
+        panel.add(editor.getScrollPane(), editorGbc);
+        panel.revalidate();
+        panel.repaint();
     }
 
     /**
@@ -153,8 +166,8 @@ public class NotesUI {
             final String prefix = sntui.plugin.getImageFilenamePrefix();
             exportNotes(new File(sntui.getPrefs().getWorkspaceDir(), prefix + "_notes.md"));
         });
-        final JButton syntax = new JButton(IconFactory.buttonIcon('\uf1c9', false, IconFactory.defaultColor()));
-        syntax.setToolTipText("Toggle cheatsheet for Markdown syntax");
+        final JButton syntax = new JButton(IconFactory.buttonIcon(IconFactory.GLYPH.QUESTION_CIRCLE, 1f));
+        syntax.setToolTipText("Cheatsheet for Markdown syntax");
         syntax.addActionListener(e -> {
             final String cheatsheet = markDownOverview();
             if (editor.getText().contains(cheatsheet)) {
@@ -220,6 +233,10 @@ public class NotesUI {
         toolbar.addSeparator();
         toolbar.add(editor.lightDarkToggleButton());
         toolbar.add(syntax);
+        final JButton detach = new JButton(IconFactory.buttonIcon(IconFactory.GLYPH.EXTERNAL_LINK, 1f));
+        detach.setToolTipText("Detach/dock notepad");
+        detach.addActionListener(e -> detacher.toggle());
+        toolbar.add(detach);
         return toolbar;
     }
 

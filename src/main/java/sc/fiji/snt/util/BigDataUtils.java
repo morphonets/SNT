@@ -1382,37 +1382,10 @@ public class BigDataUtils {
         }
 
         // MipmapResolutions: one block per setup (all share same pyramid)
-        final StringBuilder mipmaps = new StringBuilder();
-        for (int ch = 0; ch < nChannels; ch++) {
-            mipmaps.append(String.format(
-                    """
-                                <MipmapResolutions setup="%d">
-                                  <subdivisions>
-                            %s\
-                                  </subdivisions>
-                                  <resolutions>
-                            %s\
-                                  </resolutions>
-                                </MipmapResolutions>
-                            """,
-                    ch, subdivisions, resolutions));
-        }
+        final StringBuilder mipmaps = createMipmaps(nChannels, subdivisions, resolutions);
 
         // ViewRegistrations: one per timepoint × channel
-        final StringBuilder registrations = new StringBuilder();
-        for (int t = 0; t < nTimepoints; t++) {
-            for (int ch = 0; ch < nChannels; ch++) {
-                registrations.append(String.format(Locale.US,
-                        """
-                                      <ViewRegistration timepoint="%d" setup="%d">
-                                        <ViewTransform type="affine">
-                                          <affine>%g 0.0 0.0 0.0 0.0 %g 0.0 0.0 0.0 0.0 %g 0.0</affine>
-                                        </ViewTransform>
-                                      </ViewRegistration>
-                                """,
-                        t, ch, voxelSize[0], voxelSize[1], voxelSize[2]));
-            }
-        }
+        final StringBuilder registrations = createRegistrations(voxelSize, nTimepoints, nChannels);
 
         final String xml = String.format(
                 """
@@ -1446,6 +1419,43 @@ public class BigDataUtils {
         try (final PrintWriter pw = new PrintWriter(xmlFile)) {
             pw.print(xml);
         }
+    }
+
+    private static StringBuilder createRegistrations(double[] voxelSize, int nTimepoints, int nChannels) {
+        final StringBuilder registrations = new StringBuilder();
+        for (int t = 0; t < nTimepoints; t++) {
+            for (int ch = 0; ch < nChannels; ch++) {
+                registrations.append(String.format(Locale.US,
+                        """
+                                      <ViewRegistration timepoint="%d" setup="%d">
+                                        <ViewTransform type="affine">
+                                          <affine>%g 0.0 0.0 0.0 0.0 %g 0.0 0.0 0.0 0.0 %g 0.0</affine>
+                                        </ViewTransform>
+                                      </ViewRegistration>
+                                """,
+                        t, ch, voxelSize[0], voxelSize[1], voxelSize[2]));
+            }
+        }
+        return registrations;
+    }
+
+    private static StringBuilder createMipmaps(int nChannels, StringBuilder subdivisions, StringBuilder resolutions) {
+        final StringBuilder mipmaps = new StringBuilder();
+        for (int ch = 0; ch < nChannels; ch++) {
+            mipmaps.append(String.format(
+                    """
+                                <MipmapResolutions setup="%d">
+                                  <subdivisions>
+                            %s\
+                                  </subdivisions>
+                                  <resolutions>
+                            %s\
+                                  </resolutions>
+                                </MipmapResolutions>
+                            """,
+                    ch, subdivisions, resolutions));
+        }
+        return mipmaps;
     }
 
     /**
@@ -1576,7 +1586,7 @@ public class BigDataUtils {
             if (loader.getCacheControl() == null)
                 throw new IllegalStateException("image loader did not initialize");
             final var setups = seq.getViewSetupsOrdered();
-            if (!setups.isEmpty() && loader.getSetupImgLoader(setups.get(0).getId()) == null)
+            if (!setups.isEmpty() && loader.getSetupImgLoader(setups.getFirst().getId()) == null)
                 throw new IllegalStateException("image loader has no data for channel 1");
         } catch (final RuntimeException e) {
             throw openFailure(e);

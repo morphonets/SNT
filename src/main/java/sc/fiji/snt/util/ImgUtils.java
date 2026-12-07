@@ -63,6 +63,7 @@ import sc.fiji.snt.SNTUtils;
 import java.io.File;
 import java.io.IOException;
 import java.util.*;
+import java.util.concurrent.Future;
 
 /**
  * Static utilities for handling and manipulation of {@link RandomAccessibleInterval}s
@@ -2121,9 +2122,7 @@ public class ImgUtils {
                             if (hasTime) min[nDim - 1] = max[nDim - 1] = t;
                             // One read of each voxel (a single-copy local tile), units are then compressed in parallel
                             final Img<T> slab = materializeTiled(Views.interval(src, min, max), blockSize[0]);
-                            final long gridC = c;
-                            final long gridT = t;
-                            final List<java.util.concurrent.Future<?>> futures = new ArrayList<>();
+                            final List<Future<?>> futures = new ArrayList<>();
                             for (final Interval block : createIntervals(Intervals.dimensionsAsLongArray(slab),
                                     unitDims)) {
                                 futures.add(exec.submit(() -> {
@@ -2131,8 +2130,8 @@ public class ImgUtils {
                                     // size would suggest): units are aligned to whole chunks by construction
                                     final long[] grid = new long[nDim];
                                     for (int d = 0; d < 3; d++) grid[d] = (min[d] + block.min(d)) / blockSize[d];
-                                    if (hasC) grid[3] = gridC;
-                                    if (hasTime) grid[nDim - 1] = gridT;
+                                    if (hasC) grid[3] = c;
+                                    if (hasTime) grid[nDim - 1] = t;
                                     org.janelia.saalfeldlab.n5.imglib2.N5Utils.saveBlock(
                                             Views.zeroMin(Views.interval(slab, block)), n5, "s0", grid);
                                     return null;
@@ -3087,17 +3086,15 @@ public class ImgUtils {
      *                   (values &lt;= 0 mean no limit)
      * @return {min, max, mean, stdDev, nSamples}
      */
-    @SuppressWarnings("unchecked")
     public static <T extends RealType<T>> double[] sampledStats(final Iterable<T> in, final long maxSamples) {
         Iterable<T> it = in;
-        if (maxSamples > 0 && in instanceof RandomAccessibleInterval) {
-            final RandomAccessibleInterval<T> rai = (RandomAccessibleInterval<T>) in;
+        if (maxSamples > 0 && in instanceof RandomAccessibleInterval<T> rai) {
             final long n = Intervals.numElements(rai);
             if (n > maxSamples) {
                 final long step = (long) Math.ceil(Math.pow((double) n / maxSamples, 1.0 / rai.numDimensions()));
                 final long[] steps = new long[rai.numDimensions()];
                 Arrays.fill(steps, step);
-                it = Views.iterable(Views.subsample(Views.zeroMin(rai), steps));
+                it = Views.subsample(Views.zeroMin(rai), steps);
             }
         }
         double min = Double.MAX_VALUE;

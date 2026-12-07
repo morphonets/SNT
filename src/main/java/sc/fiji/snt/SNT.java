@@ -4541,7 +4541,7 @@ public class SNT extends MultiDThreePanes implements
 				.map(p -> (p.getName() == null) ? "Path_" + p.getID() : p.getName()).toList();
 		if (names.isEmpty()) return "Fill_" + idx;
 		if (names.size() <= 3) return String.join("+", names);
-		return names.get(0) + "+" + (names.size() - 1) + "_more";
+		return names.getFirst() + "+" + (names.size() - 1) + "_more";
 	}
 
 	public ImagePlus getFilledBinaryImp() {

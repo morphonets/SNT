@@ -1428,27 +1428,29 @@ public class BigDataLoaderCmd extends ContextCommand {
             cancel("");
             return null;
         }
-        if (SHOW_ME_HOW.equals(choice)) {
-            showConvertRecipe(path);
-            cancel("");
-            return null;
-        }
-        if (CONVERT.equals(choice)) {
-            final Object converted = convertToOmeZarr(img, path);
-            if (converted == null) {
+        switch (choice) {
+            case SHOW_ME_HOW -> {
+                showConvertRecipe(path);
                 cancel("");
                 return null;
             }
-            return converted;
-        }
-        if (FULL_RES.equals(choice)) {
-            GuiUtils.setSplashMessage("Building full-resolution pyramid for '" + img.getName() + "'...");
-            try {
-                return BvvUtils.buildTiledPyramid((ImgPlus) img, 3);
-            } catch (final OutOfMemoryError oom) {
-                errorDialog(SNTUtils.reportOutOfMemory(
-                        "loading '" + img.getName() + "' at full resolution",
-                        "Downsampling instead. Increase the memory available to SNT to avoid this", oom, false));
+            case CONVERT -> {
+                final Object converted = convertToOmeZarr(img, path);
+                if (converted == null) {
+                    cancel("");
+                    return null;
+                }
+                return converted;
+            }
+            case FULL_RES -> {
+                GuiUtils.setSplashMessage("Building full-resolution pyramid for '" + img.getName() + "'...");
+                try {
+                    return BvvUtils.buildTiledPyramid((ImgPlus) img, 3);
+                } catch (final OutOfMemoryError oom) {
+                    errorDialog(SNTUtils.reportOutOfMemory(
+                            "loading '" + img.getName() + "' at full resolution",
+                            "Downsampling instead. Increase the memory available to SNT to avoid this", oom, false));
+                }
             }
         }
         long maxVoxels = BvvUtils.MAX_SINGLE_TEXTURE_VOXELS;

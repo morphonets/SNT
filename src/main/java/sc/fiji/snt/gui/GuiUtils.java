@@ -3488,6 +3488,12 @@ public class GuiUtils {
 		tabbedPane.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
 		final JPopupMenu popup = new JPopupMenu();
 		tabbedPane.setComponentPopupMenu(popup);
+		// Menu items are re-synced with the pane's state whenever the popup opens,
+		// since callers may change the pane programmatically (e.g., setTabPlacement())
+		final java.util.Map<String, JCheckBoxMenuItem> placementItems = new java.util.LinkedHashMap<>();
+		final java.util.Map<String, JCheckBoxMenuItem> styleItems = new java.util.LinkedHashMap<>();
+		final java.util.Map<String, JCheckBoxMenuItem> layoutItems = new java.util.LinkedHashMap<>();
+		final boolean[] syncing = { false }; // true while items are being synced (listeners must not re-apply)
 
 		// layout
 		MenuItems.addSeparator(popup, "Tab Layout:");
@@ -3495,6 +3501,7 @@ public class GuiUtils {
 		for (final String option : new String[]{"Compact", "Relaxed"}) {
 			final JCheckBoxMenuItem jcbmi = new JCheckBoxMenuItem(option, "Compact".equals(option));
 			jcbmi.addItemListener(e -> {
+				if (syncing[0]) return;
 				if ("Relaxed".equals(option)) {
 					tabbedPane.putClientProperty("JTabbedPane.tabIconPlacement", SwingConstants.TOP);
 				} else {
@@ -3503,15 +3510,19 @@ public class GuiUtils {
 			});
 			group.add(jcbmi);
 			popup.add(jcbmi);
+			layoutItems.put(option, jcbmi);
 		}
 		// Contrast
 		MenuItems.addSeparator(popup, "Tab Style:");
 		group = new ButtonGroup();
 		for (final String option : new String[]{"card", "underlined"}) {
 			final JCheckBoxMenuItem jcbmi = new JCheckBoxMenuItem(StringUtils.capitalize(option), "underlined".equals(option));
-			jcbmi.addItemListener(e -> tabbedPane.putClientProperty("JTabbedPane.tabType", option));
+			jcbmi.addItemListener(e -> {
+				if (!syncing[0]) tabbedPane.putClientProperty("JTabbedPane.tabType", option);
+			});
 			group.add(jcbmi);
 			popup.add(jcbmi);
+			styleItems.put(option, jcbmi);
 		}
 		// Placement
 		MenuItems.addSeparator(popup, "Tab Placement:");
@@ -3519,6 +3530,7 @@ public class GuiUtils {
 		for (final String pos : new String[]{"Top", "Left", "Bottom", "Right"}) {
 			final JCheckBoxMenuItem jcbmi2 = new JCheckBoxMenuItem(pos, "Top".equals(pos));
 			jcbmi2.addItemListener(e -> {
+				if (syncing[0]) return;
 				switch (pos) {
 					case "Left":
 						tabbedPane.setTabPlacement(JTabbedPane.LEFT);
@@ -3540,7 +3552,30 @@ public class GuiUtils {
 			});
 			group.add(jcbmi2);
 			popup.add(jcbmi2);
+			placementItems.put(pos, jcbmi2);
 		}
+		popup.addPopupMenuListener(new javax.swing.event.PopupMenuListener() {
+			@Override
+			public void popupMenuWillBecomeVisible(final javax.swing.event.PopupMenuEvent e) {
+				final String placement = switch (tabbedPane.getTabPlacement()) {
+					case JTabbedPane.LEFT -> "Left";
+					case JTabbedPane.BOTTOM -> "Bottom";
+					case JTabbedPane.RIGHT -> "Right";
+					default -> "Top";
+				};
+				select(placementItems, placement);
+				select(styleItems, "card".equals(tabbedPane.getClientProperty("JTabbedPane.tabType")) ? "card" : "underlined");
+				select(layoutItems, Integer.valueOf(SwingConstants.TOP).equals(
+						tabbedPane.getClientProperty("JTabbedPane.tabIconPlacement")) ? "Relaxed" : "Compact");
+			}
+			private void select(final java.util.Map<String, JCheckBoxMenuItem> items, final String key) {
+				syncing[0] = true;
+				items.forEach((k, item) -> item.setSelected(k.equalsIgnoreCase(key)));
+				syncing[0] = false;
+			}
+			@Override public void popupMenuWillBecomeInvisible(final javax.swing.event.PopupMenuEvent e) {}
+			@Override public void popupMenuCanceled(final javax.swing.event.PopupMenuEvent e) {}
+		});
 		return tabbedPane;
 	}
 
