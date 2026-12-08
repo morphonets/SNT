@@ -6,6 +6,7 @@
 
 /**
  * file:    Create_SNT_Link.groovy
+ * keywords: url, share, reproducible, session
  * author:  Tiago Ferreira
  * info:    Assembles a fiji://snt/ link that opens SNT with the specified data
  *          and copies it to the clipboard.

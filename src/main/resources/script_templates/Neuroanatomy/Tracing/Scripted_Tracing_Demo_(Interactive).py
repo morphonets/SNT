@@ -5,6 +5,7 @@
 
 """
 file:       Scripted_Tracing_Demo.py
+keywords:   A*, scripting, running instance
 author:     Tiago Ferreira
 version:    20260731
 info:       Exemplifies how to programmatically interact with a running

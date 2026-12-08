@@ -3,6 +3,7 @@
 
 """
 file:       Analysis_Demo.py
+keywords:   morphometry, measurements, statistics, MouseLight, NeuroMorpho, FlyCircuit, online database
 author:     Tiago Ferreira, Cameron Arshadi
 version:    20190610
 info:       A Jython demo of how SNT can analyze neuronal reconstructions fetched

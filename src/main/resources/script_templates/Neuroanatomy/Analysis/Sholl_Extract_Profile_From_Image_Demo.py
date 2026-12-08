@@ -2,6 +2,7 @@
 
 """
 file:       Sholl_Extract_Profile_From_Image_Demo.py
+keywords:   bitmap, intersections, no tracing
 author:     Tiago Ferreira
 info:       Demonstrates how to programmatically obtain a Sholl profile from a 
             segmented image

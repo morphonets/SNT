@@ -1,5 +1,6 @@
 /**
  * file: AutoTracing_Demo_(Microglia_Cells).groovy
+ * keywords: automated, skeleton, segmentation
  * info: Demonstrates multi-soma autotracing on a 2D image of microglia cells.
  *       The script detects all cell bodies automatically, configures a GWDT
  *       tracer, and reconstructs each cell independently using exclusion masks

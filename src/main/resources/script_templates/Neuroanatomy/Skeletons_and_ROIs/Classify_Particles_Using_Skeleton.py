@@ -17,6 +17,7 @@
     tip, etc.) if the distance between its centroid and the feature is less than
     or equal to a cuttoff ("snap to") distance.
 
+    :keywords: segmentation, morphology, binary
     :version: 20210929
     :url: https://github.com/morphonets/SNT
     :license: GPL3, see LICENSE for more details

@@ -1,5 +1,6 @@
 /**
  * file: Tree_Span_Angle_Analysis.groovy
+ * keywords: orientation, polarity, directionality
  * info: This demo script answers the question "What is the overall extending direction of a neuronal arbor?",
  *       and demonstrates how to use SNT to study spatial spread and angular distribution of terminal branches,
  *       and directional bias in neuronal arbors. Using the dendrates of Dentate Gyrus cell, the script computes:

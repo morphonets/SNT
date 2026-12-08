@@ -4,6 +4,9 @@ import sc.fiji.snt.annotation.AllenUtils
 
 
 /**
+ * file: Download_ML_Data_(Demo_I).groovy
+ * keywords: MouseLight, fetch, database, neurons, swc
+ *
  * Exemplifies how to programmatically retrieve data from MouseLight's database
  * at ml-neuronbrowser.janelia.org: It retrieves the IDs of the cells with soma
  * associated with a specified brain area, downloading the data (both JSON and

@@ -3,6 +3,9 @@
 #@UIService ui
 
 /**
+ * file: Load_Large_Volume_Demo.groovy
+ * keywords: BigDataViewer, BDV, BVV, OME-Zarr, N5, remote, stream, large image
+ *
  * Exemplifies how to open a large (out-of-core) volumetric image in SNT's BVV
  * (BigVolumeViewer). GPU rendering and out-of-core data streaming are handled
  * entirely by BigVolumeViewer. SNT wraps BVV to automate format detection,

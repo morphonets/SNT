@@ -12,6 +12,7 @@
 
 """
 file:      Measure_Multiple_Reconstructions.py
+keywords:  bulk, morphometry, metrics, table, swc
 author:    Tiago Ferreira
 version:   20261106
 info:      Bulk measurements of reconstruction files using SNT

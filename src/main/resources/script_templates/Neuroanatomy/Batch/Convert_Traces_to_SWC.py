@@ -7,6 +7,7 @@
 
 """
 file:       Convert_Traces_to_SWC.py
+keywords:   export, legacy, format
 author:     Tiago Ferreira
 version:    20190609
 info:       Converts all .traces files in a directory into SWC

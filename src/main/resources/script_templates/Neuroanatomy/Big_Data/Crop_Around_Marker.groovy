@@ -7,6 +7,7 @@
 
 /**
  * file:    Crop_Around_Marker.groovy
+ * keywords: bookmark, ROI, subvolume, extract
  * author:  Tiago Ferreira
  * info:    Carves out a small region around the last marked location in SNT's Stream-mode BigDataViewer/BigVolumeViewer
  *          and materializes it as a regular, in-RAM ImagePlus. Streamed big-data sources (N5/OME-Zarr/IMS/BDV-XML) are

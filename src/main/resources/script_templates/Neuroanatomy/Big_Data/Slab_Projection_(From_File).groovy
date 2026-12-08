@@ -9,6 +9,7 @@
 
 /**
  * file:    Slab_Projection_(From_File).groovy
+ * keywords: MIP, max intensity, volume
  * author:  Tiago Ferreira
  * info:    Computes a max-intensity projection (MIP) of a Z-slab of a dataset specified by path or URL, optionally
  *          color-coding depth. Counterpart of Slab_Projection_(Stream_Mode).groovy: SNT does not need to be

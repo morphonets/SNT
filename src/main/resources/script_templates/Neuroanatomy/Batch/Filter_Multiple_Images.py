@@ -13,6 +13,7 @@
 
 """
 file:		Filter_Multiple_Images.py
+keywords:    frangi, vesselness, bulk, preprocessing, tubeness
 author:		Tiago Ferreira, Cameron Arshadi
 version:	20190525
 info:		Bulk filtering of image files using Frangi Vesselness

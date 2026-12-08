@@ -1,5 +1,6 @@
 /**
  * file: Sholl_Bitmap_vs_Tracing_Comparison.groovy
+ * keywords: image, validation
  * info: This script compares Sholl profiles obtained from reconstructions and
  *       their image-based (or 2D) counterparts using the Sholl API:
  *       https://javadoc.scijava.org/SNT/index.html?sc/fiji/snt/analysis/sholl/package-summary.html

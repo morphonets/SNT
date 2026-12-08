@@ -7,6 +7,7 @@
 
 """
 file:       Take_Snapshot_(Traces_Only).py
+keywords:   screenshot, canvas, overlay, export
 author:     Tiago Ferreira
 version:    20260731
 info:       Displays a WYSIWYG image of a tracing canvas without displaying

@@ -1,5 +1,6 @@
 /**
  * file:  BigViewerRecording.groovy
+ * keywords: BVV, BDV, movie, video, animation, export
  * info:  Exemplifies how to capture BVV/BDV scene states and render scripted fly-through movies.
  *
  * # Workflow

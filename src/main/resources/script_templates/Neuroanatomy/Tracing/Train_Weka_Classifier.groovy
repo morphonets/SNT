@@ -10,6 +10,9 @@
 snt.requireVersion("5.0.14") // SNT version required to run this script
 
 /**
+ * file: Train_Weka_Classifier.groovy
+ * keywords: machine learning, segmentation, model
+ *
  *  Exemplifies how to train a Weka model using traced paths. API Resources:
  *  https://javadoc.scijava.org/SNT/index.html?sc/fiji/snt/SNTService.html
  *  https://javadoc.scijava.org/SNT/index.html?sc/fiji/snt/analysis/RoiConverter.html

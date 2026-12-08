@@ -5,6 +5,9 @@
 #@ SNTService snt
 
 /**
+ * file: Render_Cell_Collection_2D_(MultiPanel_Figure).groovy
+ * keywords: montage, publication
+ *
  * Exemplifies how to generate a publication-quality multi-panel figure in which
  * multiple reconstructions are sorted and color-coded by a specified morphometric
  * trait (cable length in this example).

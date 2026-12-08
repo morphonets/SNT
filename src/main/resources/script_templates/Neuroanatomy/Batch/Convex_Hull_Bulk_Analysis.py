@@ -10,6 +10,7 @@ snt.requireVersion("5.0.5") # SNT version required to run this script
 
 """
 file:       Convex_Hull_Bulk_Analysis.py
+keywords:   batch, morphometry, measurements, forum
 author:     Cameron Arshadi, Tiago Ferreira
 version:    20220131
 info:       https://forum.image.sc/t/convexhull-bulk-processing/62000

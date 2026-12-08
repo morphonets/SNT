@@ -1,5 +1,6 @@
 """
 file:       Brain_Comparment_Analysis_Demo.py
+keywords:   atlas, CCF, brain area, projection, annotation, MouseLight
 author:     Tiago Ferreira
 version:    20200126
 info:       A Python demo on how to assess the brain areas a neuron projects to

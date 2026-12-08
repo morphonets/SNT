@@ -5,6 +5,7 @@ from sc.fiji.snt.util import ColorMaps
 
 """
 file:       Branch_Angles_vs_Distance_To_Soma.py
+keywords:   bifurcation, plot, scatter, 2D data, soma distance
 author:     Tiago Ferreira
 version:    20250421
 info:       A Jython demo on how to display two-dimensional data in SNT.

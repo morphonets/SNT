@@ -1,5 +1,6 @@
 /**
  * file: Root_Angle_Analysis.groovy
+ * keywords: directionality, polarity, centrifugal, Bird and Cuntz
  * info: Runs Root Angle Analysis[1] on DG cells from NeuroMorpho's[2] Beining
  *       archive[3]. To explore the full potential of this type of analysis have 
  *       a look at the RootAngleAnalyzer API[4], and the original publication by

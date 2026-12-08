@@ -7,6 +7,7 @@
 
 """
 file:    Fill_Demo.py
+keywords: filling, flood, volume, threshold, geodesic, scripting
 version: 20211012
 author:  Cameron Arshadi
 info:    Demonstrates how to fill programatically. More details at

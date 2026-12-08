@@ -7,6 +7,9 @@
 
 
 /** 
+ * file: Convert_Reconstruction_To_ROIs.groovy
+ * keywords: overlay, export, paths
+ *
  *  Exemplifies how to convert a reconstruction into a series of ROIs.
  *  For further details:
  *  https://javadoc.scijava.org/SNT/index.html?sc/fiji/snt/Tree.html and

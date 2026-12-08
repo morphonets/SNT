@@ -1,5 +1,6 @@
 /**
  * file: Compare_Cell_Groups.groovy
+ * keywords: comparison, statistics, cohort, boxplot, montage
  * info: Runs SNT's 'Compare Cell Groups...' command for statistical reports on
  *       up to 6 groups of cells. Reports include: two-sample t-tests/one-way,
  *       ANOVA and color-coded montages. Computations are performed by

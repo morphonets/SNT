@@ -4,6 +4,7 @@
 
 """
 file:       Fully_Automated_Tracing_Demo_(Interactive).py
+keywords:   auto-tracing, scripting, running instance
 author:     Tiago Ferreira
 version:    20260731
 info:       Exemplifies how to programmatically interact with a running

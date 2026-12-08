@@ -17,6 +17,9 @@
 # @UIService uiservice
 # @LogService lservice
 
+# file: Sholl_Merge_Grouped_Profiles.py
+# keywords: mean, average
+
 
 import csv, glob, math, os, tempfile
 from collections import OrderedDict

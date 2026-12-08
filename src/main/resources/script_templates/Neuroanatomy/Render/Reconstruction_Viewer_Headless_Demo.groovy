@@ -6,6 +6,9 @@ import sc.fiji.snt.viewer.Viewer3D
 
 
 /**
+ * file: Reconstruction_Viewer_Headless_Demo.groovy
+ * keywords: 3D, snapshot, offscreen
+ *
  * Exemplifies how to use Reconstruction Viewer in (experimental) headless mode
  */
 

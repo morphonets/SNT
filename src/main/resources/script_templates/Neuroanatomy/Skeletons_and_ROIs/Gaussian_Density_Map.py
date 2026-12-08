@@ -7,6 +7,9 @@
 snt.requireVersion("5.0.5") # SNT version required to run this script
 
 """
+file: Gaussian_Density_Map.py
+keywords: kernel, heatmap, smoothing
+
  Exemplifies how to obtain a density map from a group of neuronal reconstructions.
  TF 20221009
  Documentation Resources: https:#imagej.net/plugins/snt/scripting

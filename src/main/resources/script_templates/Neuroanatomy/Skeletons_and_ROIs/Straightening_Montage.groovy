@@ -9,6 +9,9 @@ sntService.requireVersion("5.0.5") // SNT version required to run this script
 
 
 /**
+ * file: Straightening_Montage.groovy
+ * keywords: straightened, path, curved, unfold
+ *
  *  Exemplifies how to use IJ1 to make a montage out of 'straightened' Paths.
  *  For further details:
  *  https://javadoc.scijava.org/SNT/index.html?sc/fiji/snt/analysis/PathStraightener.html

@@ -7,6 +7,7 @@ import sc.fiji.snt.viewer.geditor.*
 
 /**
  * file:	Flow_and_Ferris-Wheel_Diagrams_Demo.groovy
+ * keywords: flow plot, projection, connectivity, brain area
  * author:	Tiago Ferreira
  * version:	20230425
  * info:	Exemplifies how to use Flow Plots (Sankey diagrams, implemented in

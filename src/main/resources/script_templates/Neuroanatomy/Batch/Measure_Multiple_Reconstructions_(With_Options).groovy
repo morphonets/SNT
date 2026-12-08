@@ -4,6 +4,9 @@
 # @boolean(label="Include subdirectories") recursive
 # @UIService uiservice
 
+// file: Measure_Multiple_Reconstructions_(With_Options).groovy
+// keywords: bulk, morphometry, metrics, table
+
 import sc.fiji.snt.Tree
 import sc.fiji.snt.gui.MeasureUI
 

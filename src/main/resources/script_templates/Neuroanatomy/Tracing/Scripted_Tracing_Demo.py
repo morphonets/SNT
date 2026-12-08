@@ -3,6 +3,7 @@
 
 """
 file:    Scripted_Tracing_Demo.py
+keywords: A*, semi-automated, scripting, path search, programmatic
 author:  Tiago Ferreira, Cameron Arshadi
 version: 20260731
 info:    Exemplifies how to programmatically perform A* tracing between two

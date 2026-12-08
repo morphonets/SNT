@@ -7,6 +7,7 @@
 
 /**
  * file:    Scale_ROIs_Between_Levels.groovy
+ * keywords: resolution level, pyramid, multiscale, mipmap
  * author:  Tiago Ferreira
  * info:    Maps the 2D ROIs listed in the ROI Manager from the pixel grid of one resolution level of a pyramidal
  *          dataset to the pixel grid of another, and stores the result in the ROI Manager. Any dataset supported by

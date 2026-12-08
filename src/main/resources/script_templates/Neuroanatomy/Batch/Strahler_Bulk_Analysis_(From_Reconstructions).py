@@ -9,6 +9,7 @@
 
 """
 file:       Strahler_Bulk_Analysis.py
+keywords:   batch, order, swc, table
 author:     Tiago Ferreira
 version:    20220523
 info:       Performs bulk Strahler Analysis 

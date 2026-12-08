@@ -10,6 +10,7 @@ import sc.fiji.snt.viewer.*
 
 """
 file:       Render_ML_somata.groovy
+keywords:   MouseLight, locations, 3D, atlas
 author:     Tiago Ferreira
 version:    20221220
 info:       Renders soma locations of MouseLight neurons

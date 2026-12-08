@@ -1,5 +1,6 @@
 """
 file:       Graph_Analysis_Demo.py
+keywords:   graph theory, network, topology, nodes, edges, adjacency
 author:     Tiago Ferreira, Cameron Arshadi
 version:    20190402
 info:       Demonstrates how to handle neurons as graph structures[1] (graph theory)

@@ -4,6 +4,7 @@
 // <<< TEMPLATE-NOTE
 /**
  * file:  LazyTipDetection.groovy
+ * keywords: tips, endpoints, axon, seeds
  * info:  Auto-generated script that detects the tips of tubular structures (e.g., axons) in volumes of any size,
  *        using the parameters learned in SNT's Tip Detection Wizard. Optionally subtracts a background channel
  *        (e.g., autofluorescence) first. Everything is lazy (see TipDetector): the unmixed image and its Tubeness

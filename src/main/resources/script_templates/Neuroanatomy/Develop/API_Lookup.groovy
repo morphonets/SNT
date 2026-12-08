@@ -6,6 +6,7 @@
 
 """
 file:	API_Lookup.groovy
+keywords: javadoc, reflection, methods, help
 info:   Reflection-based lookup of the public SNT API (sc.fiji.snt.*) as
         installed in THIS Fiji. Ground truth for class/method names: use it
         instead of guessing. Works headlessly. Examples:

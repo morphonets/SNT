@@ -9,6 +9,7 @@ import sc.fiji.snt.tracing.auto.BinaryTracer
 
 /**
  * file: Fully_Automated_Tracing_Timelapse_Demo.groovy
+ * keywords: auto-tracing, 4D, batch
  * info: Automates reconstruction of a thresholded timelapse stack, as discussed
  *       in https://forum.image.sc/t/snt-time-lapse-utilites/47974/4
  *       Requires internet access and SNTv4.3.0 or later. Assumes SNT is closed

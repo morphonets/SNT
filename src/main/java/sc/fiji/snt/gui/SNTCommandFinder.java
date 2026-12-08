@@ -96,6 +96,10 @@ public class SNTCommandFinder {
     // keyed to this generation, so they are rebuilt only once per settings change rather than every keystroke
     private int normGeneration = 0;
     private boolean reveal;
+    private static final int MAX_RECENT = 5;
+    private int recentCount; // no. of leading rows of the current list that are recent commands
+    /** Keys (see {@link #recentKey}) of the last commands run by the user, most recent first. Session-only */
+    private final java.util.LinkedList<String> recentKeys = new java.util.LinkedList<>();
     private Timer revealTimer;
     private Timer msgTimer;
     // Guards the two setText() calls in displayTempMsg() so the temporary clear/restore
@@ -212,7 +216,7 @@ public class SNTCommandFinder {
             @Override
             public void mouseClicked(final MouseEvent e) {
                 if (e.getClickCount() == 2 && table.getSelectedRow() > -1) {
-                    runCmd(table.getInternalModel().getCommand(table.getSelectedRow()));
+                    runCmd(table.getInternalModel().getCommand(table.getSelectedRow()), e.isShiftDown());
                 }
             }
         });
@@ -329,7 +333,7 @@ public class SNTCommandFinder {
         final List<CmdAction> list = getSortedListByQuery(matchingSubstring);
         final boolean noHits = list.isEmpty();
         if (noHits) list.add(noHitsCmd);
-        table.getInternalModel().setData(list);
+        table.getInternalModel().setData(list, (noHits) ? 0 : recentCount);
         if (searchField != null) {
             setWarningModeEnabled(noHits);
             searchField.requestFocus();
@@ -362,7 +366,38 @@ public class SNTCommandFinder {
         });
         final List<CmdAction> sorted = new ArrayList<>(hits.size());
         for (final Scored s : hits) sorted.add(s.cmd());
+        recentCount = (normalizedQuery.isEmpty() && !recentKeys.isEmpty()) ? moveRecentsToTop(sorted) : 0;
         return sorted;
+    }
+
+    /** Commands are rescraped as menus change, so recents are tracked by label/path, not by instance */
+    private static String recentKey(final CmdAction cmd) {
+        return cmd.id + '\u0000' + cmd.pathDescription();
+    }
+
+    private void recordRecent(final CmdAction cmd) {
+        if (cmd == noHitsCmd) return;
+        final String key = recentKey(cmd);
+        recentKeys.remove(key);
+        recentKeys.addFirst(key);
+        while (recentKeys.size() > MAX_RECENT) recentKeys.removeLast();
+    }
+
+    /**
+     * With no query, lists the most recently run commands first (those not in 'sorted' are skipped).
+     * Returns the number of commands moved
+     */
+    private int moveRecentsToTop(final List<CmdAction> sorted) {
+        final java.util.Map<String, CmdAction> byKey = new java.util.HashMap<>();
+        for (final CmdAction cmd : sorted) byKey.put(recentKey(cmd), cmd);
+        final List<CmdAction> recents = new ArrayList<>();
+        for (final String key : recentKeys) {
+            final CmdAction cmd = byKey.get(key);
+            if (cmd != null) recents.add(cmd);
+        }
+        sorted.removeAll(recents);
+        sorted.addAll(0, recents);
+        return recents.size();
     }
 
     private int getMatchScore(final CmdAction cmd, final String normalizedQuery) {
@@ -390,8 +425,13 @@ public class SNTCommandFinder {
     }
 
     private void runCmd(final CmdAction cmd) {
+        runCmd(cmd, false);
+    }
+
+    private void runCmd(final CmdAction cmd, final boolean forceReveal) {
         if (cmd != null) {
-            if (reveal) {
+            recordRecent(cmd);
+            if (reveal || forceReveal) {
                 revealCmd(cmd);
             } else {
                 executeCmd(cmd);
@@ -602,11 +642,24 @@ public class SNTCommandFinder {
             return false;
         }
         if (invoker instanceof Container c) revealParent(c);
-        if (!invoker.isDisplayable()) {
+        // Selecting a tab only invalidates the layout: the invoker is not 'showing' until the
+        // window is validated. JPopupMenu#show() throws if the invoker is not showing
+        final Window window = SwingUtilities.getWindowAncestor(invoker);
+        if (window != null) window.validate();
+        if (!invoker.isDisplayable() || !invoker.isShowing()) {
             displayTempMsg(String.format("%s is not available.", jmi.getText()), true);
             return false;
         }
-        popup.show(invoker, invoker.getWidth() / 2, invoker.getHeight() / 2);
+        // Empty tables/lists may have no size: anchor popup to the first ancestor that does
+        Component anchor = invoker;
+        while (anchor.getParent() != null && (anchor.getWidth() == 0 || anchor.getHeight() == 0))
+            anchor = anchor.getParent();
+        try {
+            popup.show(anchor, anchor.getWidth() / 2, anchor.getHeight() / 2);
+        } catch (final IllegalComponentStateException ex) {
+            displayTempMsg(String.format("%s is not available.", jmi.getText()), true);
+            return false;
+        }
         return true;
     }
 
@@ -851,8 +904,10 @@ public class SNTCommandFinder {
         if (frame.isVisible()) {
             autoHide();
         } else {
-            if (searchField.getText().isBlank())
+            if (searchField.getText().isBlank()) {
+                populateList(""); // refresh: recently run commands are listed first
                 table.clearSelection();
+            }
             else
                 searchField.selectAll();
             restoreOrCenterLocation();
@@ -1129,9 +1184,11 @@ public class SNTCommandFinder {
         private static final long serialVersionUID = 1L;
         private static final int COLUMNS = 3; // icon, cmd id, cmd path
         List<CmdAction> list = new ArrayList<>();
+        int dividerRow = -1; // row after which a separator line is drawn (-1: none)
 
-        void setData(final List<CmdAction> list) {
+        void setData(final List<CmdAction> list, final int recentCount) {
             this.list = list;
+            this.dividerRow = (recentCount > 0 && recentCount < list.size()) ? recentCount - 1 : -1;
             fireTableDataChanged();
         }
 
@@ -1221,8 +1278,8 @@ public class SNTCommandFinder {
 
         void addProHint(final JToolBar parent) {
             final FadableHintLabel label = new FadableHintLabel(// scripts are only available in SNTUI
-                    String.format("HINT: ↑↓ to navigate, ↵ to run,%sEsc to close ",
-                            (sntui==null) ? " " : " $ to filter scripts, "));
+                    String.format("↑↓ navigate,    ↵ run,    ⇧↵ reveal,%s    Esc clear/close ",
+                            (sntui==null) ? "" : "    $ scripts,"));
             ToolbarButtons.styleLabel(label);
             label.setBackground(parent.getBackground());
             parent.add(label);
@@ -1268,7 +1325,13 @@ public class SNTCommandFinder {
             final int items = table.getInternalModel().getRowCount();
             final Object source = ke.getSource();
             final boolean meta = ((flags & KeyEvent.META_DOWN_MASK) != 0) || ((flags & KeyEvent.CTRL_DOWN_MASK) != 0);
-            if (autoHide && (key == KeyEvent.VK_ESCAPE || (key == KeyEvent.VK_W && meta) || (key == KeyEvent.VK_P && meta))) {
+            final boolean shift = (flags & KeyEvent.SHIFT_DOWN_MASK) != 0; // reveal/open instead of run
+            if (key == KeyEvent.VK_ESCAPE && !searchField.getText().isEmpty()) {
+                // 1st Esc clears the query. A 2nd one hides the palette (Ctrl/Cmd+W or P hide it keeping the query)
+                ke.consume();
+                searchField.setText("");
+                searchField.requestFocus();
+            } else if (autoHide && (key == KeyEvent.VK_ESCAPE || (key == KeyEvent.VK_W && meta) || (key == KeyEvent.VK_P && meta))) {
                 hideWindow();
             } else if (source == searchField) {
                 /*
@@ -1278,7 +1341,7 @@ public class SNTCommandFinder {
                 if (key == KeyEvent.VK_ENTER) {
                     // run the selected row, or fall back to the first result
                     final int sel = table.getSelectedRow();
-                    runCmd(table.getInternalModel().getCommand(Math.max(sel, 0)));
+                    runCmd(table.getInternalModel().getCommand(Math.max(sel, 0)), shift);
                 }
                 /*
                  * If you hit the up or down arrows in the text field, move the focus to the
@@ -1311,7 +1374,7 @@ public class SNTCommandFinder {
                     ke.consume();
                     final int row = table.getSelectedRow();
                     if (row >= 0)
-                        runCmd(table.getInternalModel().getCommand(row));
+                        runCmd(table.getInternalModel().getCommand(row), shift);
                     /* Loop through the list using the arrow keys */
                 } else if (key == KeyEvent.VK_UP) {
                     if (table.getSelectedRow() == 0)
@@ -1421,6 +1484,10 @@ public class SNTCommandFinder {
             setBackground((isSelected) ? selectionColor : table.getBackground());
             final boolean disabled = table.getValueAt(row, 0) instanceof CmdAction ca && ca.isDisabled();
             setForeground((disabled) ? GuiUtils.Colors.disabledComponentColor() : mainColor);
+            // thin line separating recent commands from the remaining list
+            setBorder((table.getModel() instanceof CmdTableModel m && m.dividerRow == row)
+                    ? BorderFactory.createMatteBorder(0, 0, 1, 0, SNTColor.alphaColor(mainColor, 35))
+                    : BorderFactory.createEmptyBorder(1, 1, 1, 1)); // same insets as the default renderer
             if (column == 2) { // cmd path
                 setHorizontalAlignment(JLabel.RIGHT);
                 setFont(col2Font);
@@ -1505,6 +1572,14 @@ public class SNTCommandFinder {
             this.button = button;
             if (button.getAction() instanceof AbstractAction)
                 action = button.getAction();
+            if (button.getClientProperty("cmdFinder-reveal") instanceof Runnable r) {
+                revealAction = new AbstractAction() {
+                    @Override
+                    public void actionPerformed(final ActionEvent e) {
+                        r.run();
+                    }
+                };
+            }
             final Object keywordProps = button.getClientProperty("cmdFinder-keywords");
             if (keywordProps != null)
                 setKeywords(Arrays.asList(((String)keywordProps).split(",")));
@@ -1521,9 +1596,9 @@ public class SNTCommandFinder {
             return button != null;
         }
 
-        /** True if this entry lives under the top-level "Scripts" menu. */
+        /** True if this entry is a script (flagged by ScriptInstaller), as opposed to any other Scripts menu item. */
         boolean isScript() {
-            return !path.isEmpty() && "Scripts".equals(path.getFirst());
+            return button != null && button.getClientProperty("cmdFinder-script") != null;
         }
 
         String pathDescription() {

@@ -1,5 +1,6 @@
 /**
  * file: Tree_Mesh_Direction_Analysis.groovy
+ * keywords: orientation, polarity, compartment, 3D
  * info: This demo script answers the question "At what angle do dendrites exit cortical layers?":
  *       It uses SNT built-in functions to compute the overall direction of dendritic arbors, and retrieves
  *       the angle between such direction and the local curvature of the cortical layer at the cell body. It

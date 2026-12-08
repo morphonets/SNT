@@ -3,6 +3,7 @@
 
 """
 file:       Set_A_Timer.groovy
+keywords:   countdown, notification, alarm, break
 info:       Countdown timer with notification using SNT
 """
 

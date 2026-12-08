@@ -7,6 +7,7 @@
 
 /**
  * file:    Materialize_Multichannel_Region.groovy
+ * keywords: crop, load into memory, virtual
  * author:  Tiago Ferreira
  * info:    Stream-mode's "Materialize Region" only crops the single channel currently active in BDV/BVV because SNT's
  *          streamed pixel data (ctSlice3d) is, by construction, single C/T slice. This script reaches directly into

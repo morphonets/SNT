@@ -269,9 +269,53 @@ public class ScriptInstaller {
 		mItem.setIconHoverIcon(IconFactory.menuIcon(GLYPH.OPEN_FOLDER));
 		mItem.setToolTipText("Click to run script. Click the icon to open it");
 		mItem.putClientProperty("cmdFinder-icon", getCmdFinderIcon());
+		mItem.putClientProperty("cmdFinder-reveal", (Runnable) () -> openScript(si)); // Shift+Enter in palette
+		mItem.putClientProperty("cmdFinder-script", true); // flags entry for SNTCommandFinder's '$' filter
+		final String header = headerKeywords(si);
+		final String lang = languageKeywords(si);
+		mItem.putClientProperty("cmdFinder-keywords", (header == null) ? lang : header + "," + lang);
 		mItem.addActionListener(e -> runScript(si));
 		mItem.addIconActionListener(e -> openScript(si));
 		return mItem;
+	}
+
+	private static final Pattern KEYWORDS_HEADER = Pattern.compile("^\\W*keywords:\\s*(.+?)\\s*$",
+			Pattern.CASE_INSENSITIVE);
+
+	/**
+	 * Returns the comma-separated terms of the 'keywords:' line in the script
+	 * header (searched in the first lines only), or null if none exists
+	 */
+	private String headerKeywords(final ScriptInfo si) {
+		try (final BufferedReader reader = new BufferedReader(si.getReader())) {
+			String line;
+			for (int i = 0; i < 60 && (line = reader.readLine()) != null; i++) {
+				final Matcher m = KEYWORDS_HEADER.matcher(line);
+				if (m.matches()) return m.group(1);
+			}
+		} catch (final IOException | NullPointerException ignored) {
+			// no reader available: script simply has no keywords
+		}
+		return null;
+	}
+
+	/** Search terms for the script language, inferred from the script's extension */
+	private String languageKeywords(final ScriptInfo si) {
+		// label may lack the extension, so favor path and name
+		String name = si.getPath();
+		if (name == null || name.lastIndexOf('.') < 0) name = si.getName();
+		if (name == null || name.lastIndexOf('.') < 0) name = getScriptLabel(si);
+		name = name.toLowerCase();
+		final int dot = name.lastIndexOf('.');
+		return switch ((dot < 0) ? "" : name.substring(dot)) {
+			case ".py" -> "python,jython";
+			case ".groovy" -> "groovy";
+			case ".bsh" -> "beanshell";
+			case ".scala" -> "scala";
+			case ".js" -> "javascript";
+			case ".ijm" -> "macro,imagej macro";
+			default -> "script";
+		};
 	}
 
 	private Icon getCmdFinderIcon() {

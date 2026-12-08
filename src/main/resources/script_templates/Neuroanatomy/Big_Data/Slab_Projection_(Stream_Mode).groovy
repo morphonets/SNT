@@ -9,6 +9,7 @@
 
 /**
  * file:    Slab_Projection_(Stream_Mode).groovy
+ * keywords: MIP, max intensity, remote
  * author:  Tiago Ferreira
  * info:    Computes a max-intensity projection (MIP) of a Z-slab of the image loaded in SNT, optionally color-coding
  *          depth. Planes are read one at a time, so this works on large, lazy (N5/OME-Zarr/IMS/BDV-XML) sources

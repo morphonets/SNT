@@ -1,5 +1,6 @@
 /**
  * file: Calibrate_Curation_From_NeuroMorpho.groovy
+ * keywords: calibration, thresholds, quality, validation
  * info: Generates a .curation preset file from NeuroMorpho.org reconstructions.
  *       Edit {@code cellIds} with the NeuroMorpho cell names for your cell type
  *       of interest (e.g., from a NeuroMorpho.org search).

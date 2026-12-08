@@ -15,6 +15,9 @@
 #@ SNTService snt
 
 """
+file: Reconstruction_From_Segmented_Image.py
+keywords: skeletonize, segmentation, binary, auto tracing, mask
+
 Exemplifies how to convert a binarized skeleton image into a SNT Tree  
 """
 

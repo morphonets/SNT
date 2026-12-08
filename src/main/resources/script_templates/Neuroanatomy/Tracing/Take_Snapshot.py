@@ -8,6 +8,7 @@
 
 """
 file:       Take_Snapshot.py
+keywords:   screenshot, canvas, WYSIWYG, export, image
 author:     Tiago Ferreira
 version:    20260818
 info:       Displays a WYSIWYG image of a tracing canvas. Exemplifies

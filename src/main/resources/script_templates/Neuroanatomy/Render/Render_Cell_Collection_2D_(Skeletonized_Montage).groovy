@@ -7,6 +7,9 @@
 #@ SNTService snt
 
 /**
+ * file: Render_Cell_Collection_2D_(Skeletonized_Montage).groovy
+ * keywords: gallery
+ *
  * Exemplifies how to skeletonize neuronal reconstructions.
  * TF 20200701
  */

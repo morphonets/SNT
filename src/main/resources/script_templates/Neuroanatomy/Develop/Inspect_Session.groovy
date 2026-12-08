@@ -7,6 +7,7 @@
 
 """
 file:	Inspect_Session.groovy
+keywords: state, json, debug, introspection
 info:   Reports the state of the SNT session this script runs in as JSON:
         versions, traced image, paths/trees, UI flags. Lets an external agent verify assumptions before (or after)
         running its own script. Optionally loads a reconstruction first. Run it in the Script Editor to inspect the

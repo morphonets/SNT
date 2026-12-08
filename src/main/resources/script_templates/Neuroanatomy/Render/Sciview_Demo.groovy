@@ -7,6 +7,9 @@ import sc.fiji.snt.SciViewSNT
 
 
 /**
+ * file: Sciview_Demo.groovy
+ * keywords: 3D, VR, rendering, viewer, scenery
+ *
  * Exemplifies how bridge SNT with sciview. Have a look at 
  * https://docs.scenery.graphics/sciview/ if sciview is not available in your system
  * 

@@ -8,6 +8,7 @@ sc.fiji.snt.viewer.PathPlayer. The playback can be aborted by clicking on the di
 For classic (ImagePlus-based) sessions, use Tracing > Path_Player.py instead.
 
 File: Path_Player_(Stream_Mode).py
+Keywords: fly-through, animation, navigate
 Documentation Resources: https://imagej.net/plugins/snt/scripting
 Latest SNT API: https://javadoc.scijava.org/SNT/
 """

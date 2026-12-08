@@ -6,6 +6,7 @@ This script 'plays' a walkthrough through selected paths in SNT, centering and z
 on each path node sequentially. The playback can be aborted by clicking on the image.
 
 File: Path_Player.py
+Keywords: fly-through, animation, navigate, camera
 Documentation Resources: https://imagej.net/plugins/snt/scripting
 Latest SNT API: https://javadoc.scijava.org/SNT/
 """

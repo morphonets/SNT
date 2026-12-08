@@ -12,6 +12,9 @@ import sc.fiji.snt.analysis.MultiTreeColorMapper
 import sc.fiji.snt.viewer.Viewer3D
 
 /**
+ * file: Render_Cell_Collection_3D.groovy
+ * keywords: rendering, viewer, cells, color
+ *
  * Exemplifies how to quickly render large collections of cells from
  * a directory of files.
  * 

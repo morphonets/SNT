@@ -3,6 +3,9 @@
 snt.requireVersion("5.0.5") # SNT version required to run this script
 
 """
+file: Two_Dimensional_Histogram_Demo.py
+keywords: 2D histogram, heatmap, density, distribution, plot
+
  Exemplifies how to plot a two-dimensional bivariate histogram in SNT.
  Documentation Resources: https:#imagej.net/plugins/snt/scripting
  Latest SNT API: https://javadoc.scijava.org/SNT/

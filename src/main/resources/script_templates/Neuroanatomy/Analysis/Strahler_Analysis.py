@@ -8,6 +8,7 @@ snt.requireVersion("5.0.5") # SNT version required to run this script
 
 """
 file:       Strahler_Analysis.py
+keywords:   order, hierarchy, branch order, topology
 author:     Tiago Ferreira
 version:    20220110
 info:       Performs Strahler Analysis on a single reconstruction file(s).

@@ -6,6 +6,9 @@
 snt.requireVersion("5.0.14") // SNT version required to run this script
 
 /**
+ * file: Apply_Weka_Model_To_Tracing_Image.groovy
+ * keywords: machine learning, classifier, segmentation, probability, secondary layer
+ *
  *  Applies a pre-existing Weka model to the image being traced. API Resources:
  *  https://javadoc.scijava.org/SNT/index.html?sc/fiji/snt/SNTService.html
  *  https://javadoc.scijava.org/Fiji/index.html?trainableSegmentation/WekaSegmentation.html

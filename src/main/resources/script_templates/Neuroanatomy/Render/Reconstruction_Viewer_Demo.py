@@ -5,6 +5,7 @@
 
 """
 file:       Reconstruction_Viewer_Demo.py
+keywords:   3D, rendering, atlas, neuropil, mesh, annotations
 author:     Tiago Ferreira
 version:    20190318
 info:       Exemplifies how to render reconstructions and neuropil annotations

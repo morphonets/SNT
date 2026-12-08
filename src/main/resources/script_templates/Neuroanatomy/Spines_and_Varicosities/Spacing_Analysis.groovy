@@ -1,5 +1,6 @@
 /**
  * file:    Spacing_Analysis.groovy
+ * keywords: inter-spine, inter-bouton, density, distance, periodic
  * author:  Tiago Ferreira
  * version: 2026.07.31
  * info:    Demonstrates how to compute geodesic (along-the-path) distances

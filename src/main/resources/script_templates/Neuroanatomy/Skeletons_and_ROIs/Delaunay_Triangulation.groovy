@@ -3,6 +3,9 @@
 snt.requireVersion("5.0.5") // SNT version required to run this script
 
 /**
+ * file: Delaunay_Triangulation.groovy
+ * keywords: convex hull, mesh, geometry, ROI
+ *
  *  Exemplifies how to compute Delaunay triangulations for sub-compartments of
  *  a neuronal reconstruction.
  *  TF 20240115

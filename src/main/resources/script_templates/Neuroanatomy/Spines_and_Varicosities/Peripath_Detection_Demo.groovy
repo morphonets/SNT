@@ -1,5 +1,6 @@
 /**
  * file:    Peripath_Detection_Demo.groovy
+ * keywords: spines, varicosities, boutons, puncta, dendrites
  * author:  Tiago Ferreira
  * version: 2026.07.31
  * info:    Demonstrates the PeripathDetector workflow: automated detection of

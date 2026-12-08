@@ -4,6 +4,9 @@ from ij.gui import Overlay, Roi
 from ij.plugin import ImagesToStack, Straightener
 
 """
+file: Sholl_Rasterize_Shells.py
+keywords: concentric circles, image, mask
+
 This script straightens the pixels associated with Sholl sampling shells, so
 that the signal sampled during Sholl Analysis can be measured in a more
 straightforward way. For details, see https://forum.image.sc/t/51087/

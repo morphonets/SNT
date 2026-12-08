@@ -4,6 +4,7 @@
 // <<< TEMPLATE-NOTE
 /**
  * file:  ChannelUnmixing.groovy
+ * keywords: spectral, bleed-through, crosstalk, channels, multichannel
  * info:  Auto-generated script that applies SNT's (Bvv/Bdv) channel un-mixing to a whole volume and saves
  *        the result as a multi-resolution OME-Zarr (Zarr v3, OME-NGFF 0.5) that SNT can stream in BVV/BDV.
  *        All timepoints are processed. Level 0 is unmixed on the fly, one slab at a time (so the volume can be

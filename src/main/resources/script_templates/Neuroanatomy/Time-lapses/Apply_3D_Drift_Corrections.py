@@ -1,4 +1,7 @@
 """
+file: Apply_3D_Drift_Corrections.py
+keywords: registration, time-lapse, 4D, stabilization, alignment
+
 This is a convenience wrapper to apply Fiji's Correct_3D_drift to the image being
 traced in SNT. It re-uses the original code verbatim (forked from [1]) since,
 currently, there is no immediate way to call the original script without

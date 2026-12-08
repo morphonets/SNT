@@ -3,6 +3,7 @@
 
 """
 file:       Analysis_Demo_(Interactive).py
+keywords:   scripting, API, running instance, MouseLight, NeuroMorpho
 author:     Tiago Ferreira
 version:    20260925
 info:       Exemplifies how to programmatically interact with a running instance

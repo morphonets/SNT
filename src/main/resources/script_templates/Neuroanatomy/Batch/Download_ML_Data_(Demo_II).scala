@@ -3,6 +3,9 @@ import sc.fiji.snt.annotation.AllenUtils
 import scala.collection.JavaConversions._
 
 /**
+ * file: Download_ML_Data_(Demo_II).scala
+ * keywords: MouseLight, fetch, database, neurons
+ *
  * Streamlined version of Download_ML_Data_(Demo_I).groovy written in Scala. Have
  * a look at the original Download_ML_Data_(Demo_I).groovy script for details.
  * TF 20200417

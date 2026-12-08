@@ -2,6 +2,7 @@
 
 /**
  * file: Sholl_Extensive_Stats_Demo.groovy
+ * keywords: statistics, profile, linear, normalized, regression
  * author: Tiago Ferreira
  * version: 20201101
  * info: A demo that illustrates how to use to the SNT's API to fine-tune

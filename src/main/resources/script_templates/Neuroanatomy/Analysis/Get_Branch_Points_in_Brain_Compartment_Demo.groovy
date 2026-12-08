@@ -9,6 +9,7 @@ import org.scijava.util.*
 
 /**
  * file:	Get_Branch_Points_in_Brain_Compartment_Demo.groovy
+ * keywords: atlas, bifurcation, brain area
  * author:	Tiago Ferreira
  * version:	20190613
  * info:	Exemplifies how to extract morphometric properties of a MouseLight

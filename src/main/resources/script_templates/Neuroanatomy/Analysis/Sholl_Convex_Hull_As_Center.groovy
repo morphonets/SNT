@@ -7,6 +7,7 @@ snt.requireVersion("5.0.5") // SNT version required to run this script
 
 /**
  * file: Sholl_Convex_Hull_As_Center.groovy
+ * keywords: centroid, non-neuronal
  * author: Tiago Ferreira
  * version: 20220111
  * info: A demo which illustrates how to perform Sholl using the centroid

@@ -1,5 +1,6 @@
 /**
  * file:  ConvertToOmeZarr.groovy
+ * keywords: N5, conversion, export, pyramid, chunks
  * info:  Converts an image to a multi-resolution OME-Zarr (Zarr v3, OME-NGFF 0.5) that SNT can stream in BVV/BDV:
  *        zstd-compressed, sharded, and with chunks matching the cells BVV loads. The image is processed one slab
  *        at a time, so it can be larger than the memory available to Fiji/SNT.

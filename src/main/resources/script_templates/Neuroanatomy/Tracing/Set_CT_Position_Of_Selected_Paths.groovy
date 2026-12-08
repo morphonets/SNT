@@ -7,6 +7,9 @@ snt.requireVersion("5.0.14") // SNT version required to run this script
 
 
 /**
+ * file: Set_CT_Position_Of_Selected_Paths.groovy
+ * keywords: channel, frame, time, hyperstack
+ *
  *  Exemplifies how to modify selected paths in the GUI using a script.
  *  API Resources:
  *  https://javadoc.scijava.org/SNT/index.html?sc/fiji/snt/SNTService.html

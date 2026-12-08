@@ -10,6 +10,9 @@
 
 
 /**
+ * file: Locations_Montage.groovy
+ * keywords: bookmarks, gallery, snapshots
+ *
  *  Headless companion to Skeletons_and_ROIs/Tip_Montage.groovy: parses a
  *  CSV file of image locations and builds a montage of image neighborhoods
  *  centered at each listed location. The only requirement is that the CSV

@@ -8,6 +8,9 @@
 
 
 /**
+ * file: Tip_Montage.groovy
+ * keywords: tips, endpoints, terminal, gallery, snapshots
+ *
  *  Builds a montage of all the end-points (tips) of a reconstruction (Tree).
  *
  *  Uses sc.fiji.snt.analysis.NodeCollector, which:

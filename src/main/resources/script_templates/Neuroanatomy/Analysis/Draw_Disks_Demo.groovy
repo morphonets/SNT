@@ -2,6 +2,7 @@
 
 /**
  * file: Draw_Disks_Demo.groovy
+ * keywords: circle, shells, overlay, annotation, drawing
  * author: Cameron Arshadi
  * version: 20210913
  * info: A demo which illustrates iteration over SNT's custom cursors by drawing oriented

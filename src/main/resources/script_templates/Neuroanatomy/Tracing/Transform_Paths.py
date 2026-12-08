@@ -24,6 +24,7 @@
 
 """
 file:       Transform_Paths.py
+keywords:   rotate, scale, translate, affine, registration
 author:     Tiago Ferreira
 version:    20230808
 info:       Applies transformations to paths in the active SNT instance

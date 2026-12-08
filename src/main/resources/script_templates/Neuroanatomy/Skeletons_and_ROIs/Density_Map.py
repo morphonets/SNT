@@ -6,6 +6,9 @@
 #@ RoiManager roiManager
 #@ ResultsTable resultsTable
 
+# file: Density_Map.py
+# keywords: heatmap, spatial, distribution
+
 # Documentation Resources: https://imagej.net/plugins/snt/scripting
 # Latest SNT API: https://javadoc.scijava.org/SNT/
 

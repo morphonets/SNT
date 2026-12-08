@@ -8,6 +8,7 @@
 
 """
 file:       Convert_NeuronJ_Traces_to_ROIs.py
+keywords:   ndf, import, legacy
 author:     Tiago Ferreira
 version:    20221007
 info:       Converts .ndf (NeuronJ) files in a directory into ROIs

@@ -2,6 +2,7 @@
 
 """
 file:      Measure_Multiple_Reconstructions_(Drag_and_Drop).py
+keywords:  bulk, morphometry, metrics
 author:    Tiago Ferreira
 version:   20261106
 info:      Bulk measurements of reconstruction files using SNT's Measurements prompt
