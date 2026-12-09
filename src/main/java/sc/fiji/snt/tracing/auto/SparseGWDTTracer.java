@@ -31,25 +31,25 @@ import sc.fiji.snt.tracing.auto.gwdt.StorageBackend;
 import sc.fiji.snt.util.ImgUtils;
 
 /**
- * Sparse GWDT tracer using hash map storage for memory efficiency.
+ * Sparse GWDT tracer using hash map storage.
  * <p>
- * Uses hash maps to store only non-default values, achieving 10-100× memory
- * reduction compared to {@link GWDTTracer} for sparse neuronal structures.
+ * Stores only values that differ from the defaults (unreached/FAR) in fastutil
+ * open hash maps. Each stored entry costs roughly 20-40 bytes per map (8-byte key
+ * plus value, at a 0.75 maximum load factor), versus a flat 25 bytes per voxel
+ * for {@link GWDTTracer}. Memory therefore tracks the number of stored entries,
+ * not the foreground fraction: background voxels (intensity at or below the
+ * threshold) are stored as zero-distance entries during the GWDT pass, so
+ * savings over {@link GWDTTracer} are only expected when the stored entries are
+ * a small fraction of the voxels. Savings have not been benchmarked.
  * </p>
  * Trade-offs:
  * <ul>
- *   <li>Memory: 10-100× less than array storage</li>
- *   <li>Speed: ~1.5-2× slower due to hash lookups</li>
- *   <li>Best for: Thin structures, lots of background, limited RAM</li>
+ *   <li>Memory: depends on the number of stored entries, see above</li>
+ *   <li>Speed: ~1.5-2x slower than {@link GWDTTracer} due to hash lookups</li>
+ *   <li>Best for: Images with large, uniformly unreached regions</li>
  * </ul>
- *
- * Example: A 1024×1024×100 16-bit image:
- * <ul>
- *   <li>GWDTTracer (array): ~2.5GB RAM</li>
- *   <li>SparseGWDTTracer: ~100-500MB RAM for sparse structures (5-10% foreground),
- *       up to ~4GB for dense structures (>40% foreground)</li>
- *   <li>DiskBackedGWDTTracer: ~500MB RAM + ~100GB temporary disk</li>
- * </ul>
+ * Unlike {@link DiskBackedGWDTTracer}, all data stays on the heap: there is no
+ * upper bound on memory.
  *
  * @param <T> pixel type
  * @author Tiago Ferreira

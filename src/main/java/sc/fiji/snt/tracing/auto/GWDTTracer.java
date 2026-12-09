@@ -36,9 +36,16 @@ import java.util.List;
 /**
  * In-memory GWDT tracer using array storage.
  * <p>
- * Fast but memory-intensive. Best for images &lt; 1GB.
- * Uses APP2-style algorithm: Gray-Weighted Distance Transform,
- * Fast Marching, and hierarchical pruning.
+ * Fastest backend, but memory scales with the voxel count of the image, not with
+ * its content: 25 bytes per voxel (GWDT 8 + distances 8 + parents 8 + state 1),
+ * on top of the source image and of the Fast Marching frontier (not included in
+ * this figure). E.g., a 1024x1024x100 image needs ~2.4 GiB. See
+ * {@link GWDTTracerFactory#estimateWorkingMemoryMB(long[])} and
+ * {@link GWDTTracerFactory} to pick a backend according to the available heap.
+ * </p>
+ * <p>
+ * Uses APP2-style algorithm: Gray-Weighted Distance Transform, Fast Marching,
+ * and hierarchical pruning.
  * </p>
  *
  * @param <T> pixel type

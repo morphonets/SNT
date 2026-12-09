@@ -41,17 +41,19 @@ import sc.fiji.snt.util.SWCPoint;
 import java.util.*;
 
 /**
- * Sparse storage backend using hash maps for memory-efficient tracing.
+ * Sparse storage backend using hash maps.
  * <p>
- * Only stores non-default values (e.g., foreground voxels, traced nodes).
- * Achieves 10-100× memory reduction for sparse neuronal structures.
- * Best for thin structures with lots of background.
+ * Only stores values that differ from the defaults (unreached/FAR). Memory
+ * tracks the number of stored entries, not the foreground fraction: background
+ * voxels are stored as zero-distance entries during the GWDT pass. See
+ * {@link sc.fiji.snt.tracing.auto.SparseGWDTTracer} for details.
  * </p>
  * Trade-offs:
  * <ul>
- *   <li>Memory: 10-100× less than ArrayStorageBackend</li>
- *   <li>Speed: ~1.5-2× slower due to hash lookups vs array indexing</li>
- *   <li>Best for: Sparse images where &lt;10% of voxels are foreground</li>
+ *   <li>Memory: depends on the number of stored entries (~20-40 bytes each, per
+ *   map)</li>
+ *   <li>Speed: ~1.5-2x slower than ArrayStorageBackend due to hash lookups</li>
+ *   <li>Best for: Images with large, uniformly unreached regions</li>
  * </ul>
  *
  * @author Tiago Ferreira

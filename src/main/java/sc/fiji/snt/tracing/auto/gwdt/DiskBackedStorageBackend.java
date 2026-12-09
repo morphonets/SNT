@@ -51,14 +51,16 @@ import java.util.*;
  * <p>
  * Uses ImgLib2's {@link net.imglib2.cache.img.DiskCachedCellImg} to store
  * GWDT and Fast Marching data on disk with LRU caching in memory.
- * Can process images of arbitrary size with bounded memory usage.
  * </p>
  * Trade-offs:
  * <ul>
- *   <li>Memory: Constant (~500MB-1GB) regardless of image size</li>
- *   <li>Speed: 2-5× slower than ArrayStorageBackend due to disk I/O</li>
- *   <li>Disk: Requires ~25 bytes per voxel temporary disk space</li>
- *   <li>Best for: Images > 2GB or when RAM is limited</li>
+ *   <li>Memory: bounded cell cache (see {@link #estimateMemoryUsage()}),
+ *   independent of image size. The set of ALIVE voxel indices is kept on the
+ *   heap and grows with the traced region</li>
+ *   <li>Speed: 2-5x slower than ArrayStorageBackend due to disk I/O</li>
+ *   <li>Disk: up to ~25 bytes per voxel of temporary disk space (GWDT 8 +
+ *   distances 8 + parents 8 + state 1)</li>
+ *   <li>Best for: Images whose working set exceeds the available heap</li>
  * </ul>
  * <p>
  * Temporary files are stored in the system temp directory and automatically

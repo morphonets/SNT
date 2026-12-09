@@ -31,15 +31,21 @@ import sc.fiji.snt.util.ImgUtils;
 
 /**
  * Factory for creating optimal GWDT tracer implementations based on image size.
- * Automatically selects the best storage backend:
+ * Automatically selects the best storage backend according to the estimated
+ * working memory (see {@link #estimateWorkingMemoryMB(long[])}), not to the
+ * size of the source image:
  * <ul>
- *   <li><b>Array storage</b>: Images &lt; 1GB - Fast, high memory</li>
- *   <li><b>Sparse storage</b>: Images 1GB-5GB - Balanced, lower memory</li>
- *   <li><b>Disk-backed storage</b>: Images &gt; 5GB - Slow, minimal memory</li>
+ *   <li><b>Array storage</b>: working set well within the heap - Fast, high
+ *   memory</li>
+ *   <li><b>Sparse storage</b>: intermediate working set - Slower, memory depends
+ *   on the number of stored entries</li>
+ *   <li><b>Disk-backed storage</b>: working set approaching the heap limit -
+ *   Slowest, bounded memory, needs scratch disk</li>
  * </ul>
  * <p>
- * The thresholds are based on estimated working memory (not source image size):
- * working memory ≈ source size × 10 (for GWDT + Fast Marching data structures).
+ * Working memory = number of voxels x 25 bytes (GWDT 8 + distances 8 + parents 8
+ * + state 1). The thresholds are fractions of the maximum JVM heap, see
+ * {@code getDynamicThresholds()}.
  * </p>
  * Usage:
  * <pre>{@code
@@ -64,9 +70,8 @@ public class GWDTTracerFactory {
     // Conservative: use only 30% of max heap for working memory
     private static final double MAX_HEAP_FRACTION = 0.30;
 
-    // Memory estimation factor: working memory = source size × this factor.
-    // Factor includes: GWDT (8 bytes) + distances (8) + parents (4) + state (1) = 21 bytes
-    // Plus overhead for source image access, so we use 25 as conservative estimate
+    // Memory estimation factor: working memory = number of voxels x this factor (bytes)
+    // Factor: GWDT (8) + distances (8) + parents (8, long) + state (1) = 25 bytes
     private static final int MEMORY_FACTOR = 25;
 
     /**
@@ -74,8 +79,8 @@ public class GWDTTracerFactory {
      * <p>
      * Strategy:
      * <ul>
-     *   <li>Array: Use if working memory < 20% of max heap AND sufficient free memory</li>
-     *   <li>Sparse: Use if working memory < 20% of max heap OR moderate free memory</li>
+     *   <li>Array: Use if working memory < 30% of max heap AND sufficient free memory</li>
+     *   <li>Sparse: Use if working memory < 30% of max heap OR moderate free memory</li>
      *   <li>Disk: Use if insufficient memory or very large images</li>
      * </ul>
      *
@@ -86,7 +91,7 @@ public class GWDTTracerFactory {
             // Get JVM memory info
             final SNTUtils.HeapInfo heap = SNTUtils.getHeapInfo();
 
-            // Conservative: use only 20% of max heap for working memory
+            // Conservative: use only 30% of max heap for working memory
             final long maxWorkingMemoryMB = (long) (heap.maxMB() * MAX_HEAP_FRACTION);
             SNTUtils.log(String.format("JVM Memory: max=%dMB, available=%dMB, threshold=%.0f%% (~%dMB)",
                     heap.maxMB(),
@@ -99,17 +104,17 @@ public class GWDTTracerFactory {
             long diskThreshold;
 
             if (maxWorkingMemoryMB < 100) {
-                // Very limited memory (< 500MB max heap) - aggressive disk usage
+                // Very limited memory (< ~330MB max heap) - aggressive disk usage
                 sparseThreshold = 50;
                 diskThreshold = 100;
                 SNTUtils.log("Limited JVM memory detected - using aggressive disk-backing");
             } else if (maxWorkingMemoryMB < 500) {
-                // Limited memory (500MB-2.5GB max heap) - prefer sparse
+                // Limited memory (~330MB-1.7GB max heap) - prefer sparse
                 sparseThreshold = maxWorkingMemoryMB / 4;  // 25% of threshold
                 diskThreshold = maxWorkingMemoryMB / 2;     // 50% of threshold
                 SNTUtils.log("Moderate JVM memory - preferring sparse storage");
             } else {
-                // Good memory (> 2.5GB max heap) - can use array more liberally
+                // Good memory (> ~1.7GB max heap) - can use array more liberally
                 sparseThreshold = Math.min(maxWorkingMemoryMB / 3, 1000);
                 diskThreshold = Math.min(maxWorkingMemoryMB / 2, 4000);
                 SNTUtils.log("Sufficient JVM memory - array storage available");
@@ -191,9 +196,9 @@ public class GWDTTracerFactory {
     /**
      * Estimate working memory requirements in MB.
      * <p>
-     * Formula: (total voxels × bytes per voxel) / (1024²)
-     * where bytes per voxel = GWDT (8) + distances (8) + parents (4) + state (1) = 21
-     * We use 25 to include overhead.
+     * Formula: (total voxels x bytes per voxel) / (1024 x 1024)
+     * where bytes per voxel = GWDT (8) + distances (8) + parents (8) + state (1) = 25
+     * The source image and the Fast Marching frontier are not included.
      * </p>
      *
      * @param dims image dimensions

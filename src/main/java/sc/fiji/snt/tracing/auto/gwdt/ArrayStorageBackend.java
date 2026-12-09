@@ -43,7 +43,8 @@ import java.util.*;
 
 /**
  * In-memory array storage backend using ImgLib2 ArrayImgs.
- * Fast but memory-intensive. Best for images &lt; 1GB.
+ * Fast but memory-intensive: 25 bytes per voxel (GWDT 8 + distances 8 +
+ * parents 8 + state 1), regardless of image content.
  */
 public class ArrayStorageBackend implements StorageBackend {
 

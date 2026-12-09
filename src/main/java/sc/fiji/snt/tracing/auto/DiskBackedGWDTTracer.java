@@ -33,22 +33,22 @@ import sc.fiji.snt.util.ImgUtils;
 /**
  * Disk-backed GWDT tracer for very large images.
  * <p>
- * Uses disk-based caching to process images of arbitrary size with
- * bounded memory usage (~500MB-1GB). Temporary files are automatically
- * created in the system temp directory and deleted after tracing.
+ * Keeps GWDT and Fast Marching data in disk-cached cell images (64x64x64 cells,
+ * LRU cache of up to 1000 cells per image). Temporary files are created in SNT's
+ * cache directory and deleted when tracing finishes.
  * </p>
  * Trade-offs:
  * <ul>
- *   <li>Memory: Constant (~500MB-1GB) regardless of image size</li>
- *   <li>Speed: 2-5× slower than {@link GWDTTracer} due to disk I/O</li>
- *   <li>Disk: Requires ~25 bytes per voxel temporary storage</li>
- *   <li>Best for: Images > 2GB or systems with limited RAM</li>
- * </ul>
- * Example use cases:
- * <ul>
- *   <li>Whole-brain light-sheet images (4096×4096×1000)</li>
- *   <li>High-resolution tile scans</li>
- *   <li>Processing on laptops with limited RAM</li>
+ *   <li>Memory: bounded cell cache, up to ~6 GiB when full (1000 cells x 64^3
+ *   voxels x 25 bytes, see {@link DiskBackedStorageBackend#estimateMemoryUsage()}),
+ *   independent of image size. Not included: the source image, the Fast Marching
+ *   frontier, and the set of ALIVE voxel indices, which is kept on the heap and
+ *   grows with the traced region</li>
+ *   <li>Speed: 2-5x slower than {@link GWDTTracer} due to disk I/O</li>
+ *   <li>Disk: up to ~25 bytes per voxel of temporary storage, e.g., ~2.4 GiB for
+ *   a 1024x1024x100 image and ~390 GiB for a 4096x4096x1000 image</li>
+ *   <li>Best for: Images whose working set (25 bytes per voxel) exceeds the
+ *   available heap, provided enough scratch disk is available</li>
  * </ul>
  *
  * @param <T> pixel type
