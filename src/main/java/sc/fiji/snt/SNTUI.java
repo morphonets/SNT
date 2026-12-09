@@ -4754,7 +4754,7 @@ public class SNTUI extends JDialog {
         final Icon icon = IconFactory.menuIcon(GLYPH.OPEN_FOLDER);
         menu.setIcon(icon);
         final String[] labels = {"Current Workspace", "Change Workspace...", "-", //
-                "Backup(s)", "Sessions", "Cache", "-", //
+                "Backup(s)", "Sessions", "Re-trace Progress", "Cache", "-", //
                 "Current TRACES File", "Image Being Traced", "Last Accessed Folder", "Secondary Layer Image", "-", //
                 "Fiji Scripts"};
         Arrays.stream(labels).forEach(label -> {
@@ -4780,6 +4780,8 @@ public class SNTUI extends JDialog {
                         jmi.setIcon(IconFactory.menuIcon(GLYPH.IMAGE));
                     else if ("Last Accessed Folder".equals(label))
                         jmi.setIcon(IconFactory.menuIcon(GLYPH.CLOCK_ROTATE_LEFT));
+                    else if ("Re-trace Progress".equals(label))
+                        jmi.setIcon(IconFactory.menuIcon(GLYPH.ROUTE));
                     else if ("Cache".equals(label))
                         jmi.setIcon(IconFactory.menuIcon(GLYPH.DATABASE));
                     else if ("Current TRACES File".equals(label))
@@ -4815,6 +4817,14 @@ public class SNTUI extends JDialog {
                             case "Secondary Layer Image" -> {
                                 f = plugin.getFilteredImageFile();
                                 proceed = !noSecondaryDataAvailableError();
+                            }
+                            case "Re-trace Progress" -> {
+                                f = (getOrPromptForWorkspace() == null) ? null
+                                        : RetraceCache.folderIn(plugin.getPrefs().getWorkspaceDir());
+                                if (f != null && !f.isDirectory()) {
+                                    guiUtils.centeredMsg("No re-trace progress has been saved yet.", "Nothing to Show");
+                                    proceed = false;
+                                }
                             }
                             case "Cache" -> f = SNTUtils.getCacheDir();
                             case "Fiji Scripts" -> f = installer.getScriptsDir();
