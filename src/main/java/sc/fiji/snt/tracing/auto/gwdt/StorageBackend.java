@@ -26,6 +26,8 @@ import net.imglib2.RandomAccessibleInterval;
 import sc.fiji.snt.analysis.graph.DirectedWeightedGraph;
 import sc.fiji.snt.tracing.auto.AbstractGWDTTracer;
 
+import it.unimi.dsi.fastutil.longs.LongSet;
+
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 
@@ -214,7 +216,7 @@ public interface StorageBackend {
      *
      * @return the tracked ALIVE indices, or null if tracking is disabled
      */
-    default Set<Long> getAliveIndices() {
+    default LongSet getAliveIndices() {
         return null;
     }
 
@@ -240,7 +242,7 @@ public interface StorageBackend {
      * @param excludedIndices set of linear indices to pre-mark as ALIVE
      *                        (impassable); may be {@code null} or empty
      */
-    void reinitializeFastMarching(long[] dims, long seedIndex, Set<Long> excludedIndices);
+    void reinitializeFastMarching(long[] dims, long seedIndex, LongSet excludedIndices);
 
     /**
      * Clean up resources (close files, free memory, delete temp files).

@@ -22,6 +22,11 @@
 
 package sc.fiji.snt.tracing.auto.gwdt;
 
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongCollection;
+import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
@@ -78,7 +83,7 @@ public class SparseStorageBackend implements StorageBackend {
     
     // ALIVE index tracking (disabled by default - already optimized via hash map keys)
     private boolean trackAlive = false;
-    private Set<Long> aliveIndices = null;
+    private LongOpenHashSet aliveIndices = null;
 
     public SparseStorageBackend(long[] dims) {
         this.dims = dims.clone();
@@ -236,12 +241,12 @@ public class SparseStorageBackend implements StorageBackend {
         // Initialize ALIVE tracking if enabled (usually not needed for sparse)
         if (trackAlive) {
             int expectedSize = (int) Math.min(100000, computeTotalVoxels() / 1000);
-            this.aliveIndices = new HashSet<>(expectedSize);
+            this.aliveIndices = new LongOpenHashSet(expectedSize);
         }
     }
 
     @Override
-    public void reinitializeFastMarching(long[] dims, long seedIndex, Set<Long> excludedIndices) {
+    public void reinitializeFastMarching(long[] dims, long seedIndex, LongSet excludedIndices) {
         initializeFastMarching(dims, seedIndex);
         // Stamp excluded voxels directly into stateMap without tracking them
         // as ALIVE, so buildGraph won't include them in the output graph
@@ -327,13 +332,13 @@ public class SparseStorageBackend implements StorageBackend {
         indexToNode.put(seedIndex, rootNode);
 
         // Use tracked ALIVE indices if available, otherwise iterate hash map keys
-        final Collection<Long> indicesToProcess;
+        final LongCollection indicesToProcess;
         if (trackAlive && aliveIndices != null && !aliveIndices.isEmpty()) {
             indicesToProcess = aliveIndices;
             SNTUtils.log("Building graph from " + aliveIndices.size() + " tracked ALIVE nodes");
         } else {
             // Fall back to iterating stateMap keys (already optimized for sparse)
-            indicesToProcess = new ArrayList<>();
+            indicesToProcess = new LongArrayList();
             for (long idx : stateMap.keySet()) {
                 if (stateMap.get(idx) == AbstractGWDTTracer.ALIVE) {
                     indicesToProcess.add(idx);
@@ -343,7 +348,8 @@ public class SparseStorageBackend implements StorageBackend {
         }
 
         // Create nodes for all other ALIVE voxels
-        for (final long idx : indicesToProcess) {
+        for (final LongIterator it = indicesToProcess.iterator(); it.hasNext(); ) {
+            final long idx = it.nextLong();
             if (idx == seedIndex) continue; // Already created root
 
             indexToPos(idx, pos);
@@ -401,7 +407,7 @@ public class SparseStorageBackend implements StorageBackend {
     }
     
     @Override
-    public Set<Long> getAliveIndices() {
+    public LongSet getAliveIndices() {
         return aliveIndices;
     }
 

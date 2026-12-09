@@ -22,6 +22,9 @@
 
 package sc.fiji.snt.tracing.auto.gwdt;
 
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
+import it.unimi.dsi.fastutil.longs.LongIterator;
 import net.imglib2.img.array.ArrayImgs;
 import net.imglib2.img.Img;
 import net.imglib2.type.numeric.integer.LongType;
@@ -57,7 +60,7 @@ public class ArrayStorageBackend implements StorageBackend {
     private int cnnType = 2;  // APP2's cnn_type: 1=6-conn, 2=18-conn (default), 3=26-conn
     
     // ALIVE index tracking for efficient graph building
-    private Set<Long> aliveIndices = null;
+    private LongOpenHashSet aliveIndices = null;
     private boolean trackAlive = true;  // ON by default for array storage
 
     public ArrayStorageBackend(long[] dims) {
@@ -293,12 +296,12 @@ public class ArrayStorageBackend implements StorageBackend {
         if (trackAlive) {
             // Estimate: typical tree is 0.1-1% of voxels
             int expectedSize = (int) Math.min(100000, computeTotalVoxels(dims) / 100);
-            aliveIndices = new HashSet<>(expectedSize);
+            aliveIndices = new LongOpenHashSet(expectedSize);
         }
     }
 
     @Override
-    public void reinitializeFastMarching(long[] dims, long seedIndex, Set<Long> excludedIndices) {
+    public void reinitializeFastMarching(long[] dims, long seedIndex, LongSet excludedIndices) {
         initializeFastMarching(dims, seedIndex);
         // Stamp excluded voxels directly into state array without tracking them
         // as ALIVE, so buildGraph won't include them in the output graph
@@ -382,7 +385,8 @@ public class ArrayStorageBackend implements StorageBackend {
             SNTUtils.log("Building graph from " + aliveIndices.size() + " tracked ALIVE nodes");
             
             // First pass: create nodes for tracked ALIVE voxels only
-            for (long idx : aliveIndices) {
+            for (final LongIterator it = aliveIndices.iterator(); it.hasNext(); ) {
+                final long idx = it.nextLong();
                 indexToPos(idx, pos);
                 
                 // Convert voxel position to physical coordinates
@@ -495,7 +499,7 @@ public class ArrayStorageBackend implements StorageBackend {
     }
     
     @Override
-    public Set<Long> getAliveIndices() {
+    public LongSet getAliveIndices() {
         return aliveIndices;
     }
 

@@ -49,6 +49,10 @@ import sc.fiji.snt.util.ImgUtils;
 import sc.fiji.snt.util.PointInImage;
 import sc.fiji.snt.util.SWCPoint;
 
+import it.unimi.dsi.fastutil.longs.LongIterator;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
+
 import java.util.*;
 
 /**
@@ -131,6 +135,7 @@ public abstract class AbstractGWDTTracer<T extends RealType<T>> extends Abstract
     // Computed data
     protected double maxIntensity;
     protected double minIntensity; // Image min for GI normalization
+    private boolean intensityRangeKnown; // computed (or set) lazily: it requires a full scan of source
     protected long[] seedVoxel; // Seed point (soma location)
 
     // Storage backend (created by subclass)
@@ -182,8 +187,6 @@ public abstract class AbstractGWDTTracer<T extends RealType<T>> extends Abstract
         this.deltaCache = new int[nDims];
         this.neighborPosCache = new long[nDims];
         this.bridgePosCache = new long[nDims];
-
-        computeIntensityRange();
     }
 
     /**
@@ -1015,12 +1018,12 @@ public abstract class AbstractGWDTTracer<T extends RealType<T>> extends Abstract
             // Step 1: Threshold
             final double threshold = getEffectiveThreshold();
             log("Threshold: " + threshold);
-            log("Intensity range: [" + minIntensity + ", " + maxIntensity + "]");
+            log("Intensity range: [" + minIntensity() + ", " + maxIntensity() + "]");
 
             // Step 2: Compute GWDT
             status("Computing distance transform...");
             log("Computing GWDT...");
-            storage.computeGWDT(source, threshold, spacing, minIntensity, maxIntensity);
+            storage.computeGWDT(source, threshold, spacing, minIntensity(), maxIntensity());
             log("GWDT max value: " + storage.getMaxGWDT());
 
             // Step 2.5: Waypoint cost biasing. Pulls GWDT at and around each
@@ -1787,7 +1790,7 @@ public abstract class AbstractGWDTTracer<T extends RealType<T>> extends Abstract
 
             final UnaryComputerOp<RandomAccessibleInterval<T>, RandomAccessibleInterval<DoubleType>> op;
             if (scoreMapFilterType == SNT.FilterType.FRANGI) {
-                op = new Frangi<>(scales, spacing, maxIntensity);
+                op = new Frangi<>(scales, spacing, maxIntensity());
             } else {
                 op = new Tubeness<>(scales, spacing);
             }
@@ -2309,7 +2312,7 @@ public abstract class AbstractGWDTTracer<T extends RealType<T>> extends Abstract
                 // APP2 keep criterion:
                 // Keep if: no redundancy OR (signal/redundant >= srRatio AND signal >= minSignalThreshold)
                 // APP2 hardcoded 256 (T_max for 8-bit); we scale to actual image max
-                final double minSignalThreshold = maxIntensity;
+                final double minSignalThreshold = maxIntensity();
                 final boolean ratioOk = (sumRedundant == 0) || (sumSignal / sumRedundant >= srRatio);
                 final boolean signalOk = sumSignal >= minSignalThreshold;
                 final boolean keep = (sumRedundant == 0) || (ratioOk && signalOk);
@@ -2739,6 +2742,32 @@ public abstract class AbstractGWDTTracer<T extends RealType<T>> extends Abstract
         }
         this.minIntensity = min;
         this.maxIntensity = max;
+        this.intensityRangeKnown = true;
+    }
+
+    /**
+     * Sets the intensity range of the source image, so that it does not have to be computed.
+     * By default, the range is computed on first use by scanning the whole source, which can be
+     * slow for very large images. Use this method if the range is already known (e.g., from
+     * dataset metadata).
+     *
+     * @param min the minimum intensity of the source image
+     * @param max the maximum intensity of the source image
+     */
+    public void setIntensityRange(final double min, final double max) {
+        this.minIntensity = min;
+        this.maxIntensity = max;
+        this.intensityRangeKnown = true;
+    }
+
+    private double minIntensity() {
+        if (!intensityRangeKnown) computeIntensityRange();
+        return minIntensity;
+    }
+
+    private double maxIntensity() {
+        if (!intensityRangeKnown) computeIntensityRange();
+        return maxIntensity;
     }
 
     /**
@@ -2865,7 +2894,8 @@ public abstract class AbstractGWDTTracer<T extends RealType<T>> extends Abstract
     }
 
     private double normalizeIntensity(final double intensity) {
-        return (maxIntensity > 0 && Double.isFinite(maxIntensity)) ? intensity / maxIntensity : 0.0;
+        final double max = maxIntensity();
+        return (max > 0 && Double.isFinite(max)) ? intensity / max : 0.0;
     }
 
     private double computeGWDTTraversalCost(final double gwdt, final double maxGWDT) {
@@ -2889,8 +2919,9 @@ public abstract class AbstractGWDTTracer<T extends RealType<T>> extends Abstract
         // GWDT for a foreground voxel is roughly proportional to its normalized
         // intensity.  Simulate a barely-above-threshold voxel.
         final double syntheticIntensity = threshold + 1.0;
-        final double normIntensity = (maxIntensity > 0 && Double.isFinite(maxIntensity))
-                ? syntheticIntensity / maxIntensity : 0.0;
+        final double max = maxIntensity();
+        final double normIntensity = (max > 0 && Double.isFinite(max))
+                ? syntheticIntensity / max : 0.0;
         // Scale to GWDT range (approximate: real GWDT is path-based,
         // but for a single step this is a reasonable proxy)
         return normIntensity * maxGWDT;
@@ -3669,13 +3700,13 @@ public abstract class AbstractGWDTTracer<T extends RealType<T>> extends Abstract
             // Step 1: Compute threshold and GWDT once (image-dependent, seed-independent)
             final double threshold = getEffectiveThreshold();
             SNTUtils.log(String.format("Threshold: %.4f (intensity range: [%.1f, %.1f])",
-                    threshold, minIntensity, maxIntensity));
+                    threshold, minIntensity(), maxIntensity()));
             status("Computing distance transform...");
-            storage.computeGWDT(source, threshold, spacing, minIntensity, maxIntensity);
+            storage.computeGWDT(source, threshold, spacing, minIntensity(), maxIntensity());
             SNTUtils.log("GWDT max value: " + storage.getMaxGWDT());
 
             final List<Tree> allTrees = new ArrayList<>();
-            Set<Long> claimedVoxels = new HashSet<>();
+            final LongOpenHashSet claimedVoxels = new LongOpenHashSet();
 
             // Disable joint leaf pruning in multi-soma mode to avoid cascading collapse
             // (see jointLeafPruning() javadoc for details on the known issue)
@@ -3721,9 +3752,9 @@ public abstract class AbstractGWDTTracer<T extends RealType<T>> extends Abstract
 
                 // Collect newly-traced ALIVE indices before building graph
                 // (buildGraph may clear tracking state in some backends)
-                final Set<Long> currentAlive = storage.getAliveIndices();
+                final LongSet currentAlive = storage.getAliveIndices();
                 if (currentAlive != null && !currentAlive.isEmpty()) {
-                    final Set<Long> newAlive = new HashSet<>(currentAlive);
+                    final LongOpenHashSet newAlive = new LongOpenHashSet(currentAlive);
                     // Remove previously claimed voxels to get only this pass's voxels
                     newAlive.removeAll(claimedVoxels);
                     // Dilate and add to claimed set for next pass
@@ -3918,6 +3949,9 @@ public abstract class AbstractGWDTTracer<T extends RealType<T>> extends Abstract
      *
      * @param soma the detected soma result
      */
+    // Whether the current soma ROI was set by configureSomaFromResult() (as opposed to by the user)
+    private boolean somaRoiFromResult;
+
     private void configureSomaFromResult(final SomaUtils.SomaResult soma) {
         // Set seed at soma center (voxel coordinates)
         final long[] center = soma.center();
@@ -3936,6 +3970,12 @@ public abstract class AbstractGWDTTracer<T extends RealType<T>> extends Abstract
             if (soma.zSlice() >= 0) contourRoi.setPosition(soma.zSlice() + 1);
             setSomaRoi(contourRoi, rootStrategy != ROI_UNSET ? rootStrategy : ROI_CENTROID);
             setSomaRoiZPosition(soma.zSlice());
+            somaRoiFromResult = true;
+        } else if (somaRoiFromResult) {
+            // Do not inherit the ROI of the previous soma
+            somaRoi = null;
+            somaRoiZPosition = -1;
+            somaRoiFromResult = false;
         }
     }
 
@@ -3948,16 +3988,16 @@ public abstract class AbstractGWDTTracer<T extends RealType<T>> extends Abstract
      * @param radius  dilation radius in voxels
      * @return dilated set including all original indices plus their neighborhoods
      */
-    private Set<Long> dilateIndices(final Set<Long> indices, final int radius) {
-        final Set<Long> dilated = new HashSet<>(indices.size() * 2);
-        dilated.addAll(indices);
+    private LongOpenHashSet dilateIndices(final LongSet indices, final int radius) {
+        final LongOpenHashSet dilated = new LongOpenHashSet(indices);
 
         final int nDims = dims.length;
         final long[] pos = new long[nDims];
         final long[] neighborPos = new long[nDims];
         final int radiusSq = radius * radius;
 
-        for (final long idx : indices) {
+        for (final LongIterator it = indices.iterator(); it.hasNext(); ) {
+            final long idx = it.nextLong();
             // Convert index to position
             long remaining = idx;
             for (int d = 0; d < nDims; d++) {
@@ -3975,7 +4015,7 @@ public abstract class AbstractGWDTTracer<T extends RealType<T>> extends Abstract
      * Recursive helper for {@link #dilateIndices} that iterates over all
      * positions within a ball of given radius around a center position.
      */
-    private void dilateRecursive(final Set<Long> dilated, final long[] center,
+    private void dilateRecursive(final LongSet dilated, final long[] center,
                                  final long[] pos, final int dim, final int nDims,
                                  final int radius, final int radiusSq) {
         if (dim == nDims) {

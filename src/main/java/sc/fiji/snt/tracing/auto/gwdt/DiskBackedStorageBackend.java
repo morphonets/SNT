@@ -22,6 +22,9 @@
 
 package sc.fiji.snt.tracing.auto.gwdt;
 
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
+import it.unimi.dsi.fastutil.longs.LongIterator;
 import net.imglib2.Cursor;
 import net.imglib2.RandomAccess;
 import net.imglib2.RandomAccessibleInterval;
@@ -94,7 +97,7 @@ public class DiskBackedStorageBackend implements StorageBackend {
     
     // ALIVE index tracking (ENABLED by default - critical for disk-backed performance)
     private boolean trackAlive = true;
-    private Set<Long> aliveIndices = null;
+    private LongOpenHashSet aliveIndices = null;
 
     public DiskBackedStorageBackend(long[] dims) {
         this(dims, DEFAULT_CELL_SIZE, DEFAULT_CACHE_SIZE);
@@ -316,7 +319,7 @@ public class DiskBackedStorageBackend implements StorageBackend {
         // Initialize ALIVE tracking if enabled (critical for disk-backed performance)
         if (trackAlive) {
             int expectedSize = (int) Math.min(100000, computeTotalVoxels() / 1000);
-            this.aliveIndices = new HashSet<>(expectedSize);
+            this.aliveIndices = new LongOpenHashSet(expectedSize);
             SNTUtils.log("ALIVE index tracking enabled");
         }
 
@@ -324,7 +327,7 @@ public class DiskBackedStorageBackend implements StorageBackend {
     }
 
     @Override
-    public void reinitializeFastMarching(long[] dims, long seedIndex, Set<Long> excludedIndices) {
+    public void reinitializeFastMarching(long[] dims, long seedIndex, LongSet excludedIndices) {
         initializeFastMarching(dims, seedIndex);
         // Stamp excluded voxels directly into state array without tracking them
         // as ALIVE, so buildGraph won't include them in the output graph
@@ -425,7 +428,8 @@ public class DiskBackedStorageBackend implements StorageBackend {
             SNTUtils.log("Building graph from " + aliveIndices.size() + " tracked ALIVE nodes (optimized)");
             
             // Only iterate tracked indices - MUCH faster than full scan
-            for (long idx : aliveIndices) {
+            for (final LongIterator it = aliveIndices.iterator(); it.hasNext(); ) {
+                final long idx = it.nextLong();
                 if (idx == seedIndex) continue; // Already created root
                 
                 indexToPos(idx, pos);
@@ -519,7 +523,7 @@ public class DiskBackedStorageBackend implements StorageBackend {
     }
 
     @Override
-    public Set<Long> getAliveIndices() {
+    public LongSet getAliveIndices() {
         return aliveIndices;
     }
 
