@@ -51,6 +51,7 @@ public class ScriptRecorder extends JDialog {
 	private LANG currentLang;
 	private static final boolean[] createOptions = {true, true};
 	private boolean paused = false;
+	private GuiUtils.Overlay pausedOverlay;
 	private JToggleButton pauseButton;
 	private static final String TITLE = "SNT Script Recorder (Experimental)";
 
@@ -90,38 +91,7 @@ public class ScriptRecorder extends JDialog {
 		setLanguage(DEF_LANG);
 		add(getToolbar(), BorderLayout.NORTH);
 		add(editor.getScrollPane(), BorderLayout.CENTER);
-		setGlassPane(pausedOverlay());
 		prepareForDisplay();
-	}
-
-	/** Translucent, mouse-transparent veil painted over the editor while paused */
-	private JComponent pausedOverlay() {
-		final JComponent veil = new JComponent() {
-			@Override
-			protected void paintComponent(final Graphics g) {
-				final Rectangle r = SwingUtilities.convertRectangle(
-						editor.getScrollPane().getParent(), editor.getScrollPane().getBounds(), this);
-				final Graphics2D g2 = (Graphics2D) g.create();
-				g2.setComposite(AlphaComposite.SrcOver.derive(0.4f));
-				g2.setColor(editor.getBackground());
-				g2.fillRect(r.x, r.y, r.width, r.height);
-				g2.setComposite(AlphaComposite.SrcOver);
-				g2.setColor(editor.getCaretColor()); // set by theme, contrasts with background
-				g2.setFont(getFont().deriveFont(Font.BOLD, getFont().getSize2D() * 1.5f));
-				final String msg = "PAUSED";
-				final FontMetrics fm = g2.getFontMetrics();
-				g2.drawString(msg, r.x + (r.width - fm.stringWidth(msg)) / 2,
-						r.y + (r.height + fm.getAscent() - fm.getDescent()) / 2);
-				g2.dispose();
-			}
-
-			@Override
-			public boolean contains(final int x, final int y) {
-				return false; // let mouse events through to the editor
-			}
-		};
-		veil.setOpaque(false);
-		return veil;
 	}
 
 	private SNTEditorPane getEditor() {
@@ -211,7 +181,12 @@ public class ScriptRecorder extends JDialog {
 			pauseButton.setToolTipText("Pause recording");
 		}
 		setTitle(paused ? TITLE + " [PAUSED]" : TITLE);
-		getGlassPane().setVisible(paused);
+		if (paused && pausedOverlay == null) {
+			pausedOverlay = new GuiUtils(this).overlayMsg("PAUSED", editor.getScrollPane(), 1.5f);
+		} else if (!paused && pausedOverlay != null) {
+			pausedOverlay.dispose();
+			pausedOverlay = null;
+		}
 	}
 
 	private void setLanguage(final LANG lang) {
