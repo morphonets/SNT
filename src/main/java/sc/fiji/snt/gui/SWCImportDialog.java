@@ -54,6 +54,7 @@ public class SWCImportDialog extends JDialog {
 	private boolean replaceExistingPaths;
 	private File lastPreviewedFile;
 	private final boolean usingSessionOffset;
+	private final boolean showReplaceOption;
 
 	public SWCImportDialog(final SNTUI ui, final File suggestedFile) {
 		this(ui, suggestedFile, null);
@@ -67,20 +68,38 @@ public class SWCImportDialog extends JDialog {
 	 *                          with it (and the panel is expanded by default)
 	 */
 	public SWCImportDialog(final SNTUI ui, final File suggestedFile, final double[] worldOriginOffset) {
+		this(ui, ui.getPrefs(), suggestedFile, worldOriginOffset, true);
+	}
 
-		super(ui, "Import SWC...", true);
+	/**
+	 * Creates a dialog independent of SNT's UI, e.g., for the Bvv/Bdv viewers. Settings are not remembered and the
+	 * option to replace existing paths is not offered
+	 *
+	 * @param owner             the parent window, or {@code null}
+	 * @param suggestedFile     the file to pre-select in the file picker, or {@code null}
+	 * @param worldOriginOffset the offset to pre-fill the "Apply offset" fields with, or {@code null}
+	 */
+	public SWCImportDialog(final Window owner, final File suggestedFile, final double[] worldOriginOffset) {
+		this(owner, null, suggestedFile, worldOriginOffset, false);
+	}
+
+	private SWCImportDialog(final Window owner, final SNTPrefs prefs, final File suggestedFile,
+							final double[] worldOriginOffset, final boolean replaceOption) {
+
+		super(owner, "Import SWC...", Dialog.ModalityType.APPLICATION_MODAL);
 		usingSessionOffset = worldOriginOffset != null
 				&& (worldOriginOffset[0] != 0 || worldOriginOffset[1] != 0 || worldOriginOffset[2] != 0);
-		loadFieldPrefs(ui.getPrefs());
+		loadFieldPrefs(prefs);
+		showReplaceOption = replaceOption;
 		replaceExistingPathsCheckbox = new JCheckBox("Replace existing paths?", replaceExistingPaths);
 		replaceExistingPathsCheckbox
 				.addItemListener(e -> replaceExistingPaths = replaceExistingPathsCheckbox.isSelected());
 		offsetPanel = new XYZFieldsPanel("X axis ", "Y axis", "Z axis");
 		scalingPanel = new XYZFieldsPanel("X axis", "Y axis", "Z axis", "Radius");
-		loadBoxPanelPrefs(ui.getPrefs(), worldOriginOffset);
+		loadBoxPanelPrefs(prefs, worldOriginOffset);
 		previewArea = new PreviewArea();
 		filePicker = new FilePicker(FilePicker.OPEN_DIALOG,
-				(suggestedFile == null) ? getLastLoadedFile(ui.getPrefs()) : suggestedFile, "swc", "eswc");
+				(suggestedFile == null) ? getLastLoadedFile(prefs) : suggestedFile, "swc", "eswc");
 		filePicker.addListener(previewArea);
 
 		okButton = new JButton("Import");
@@ -88,7 +107,7 @@ public class SWCImportDialog extends JDialog {
 			if (filePicker.invalidFileChoiceError())
 				return;
 			succeeded = true;
-			savePrefs(ui.getPrefs());
+			if (prefs != null) savePrefs(prefs);
 			dispose();
 		});
 		cancelButton = new JButton("Cancel");
@@ -97,7 +116,7 @@ public class SWCImportDialog extends JDialog {
 			dispose();
 		});
 		assembleDialog();
-		setLocationRelativeTo(ui);
+		setLocationRelativeTo(owner);
 		setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
 		pack();
 		setVisible(true);
@@ -121,8 +140,10 @@ public class SWCImportDialog extends JDialog {
 		add(filePicker, c);
 		c.insets.bottom = 10;
 		c.gridy++;
-		add(replaceExistingPathsCheckbox, c);
-		c.gridy++;
+		if (showReplaceOption) {
+			add(replaceExistingPathsCheckbox, c);
+			c.gridy++;
+		}
 		add(ignoreCalibrationPanel(), c);
 		c.gridy++;
 		c.weighty = 1;
@@ -146,23 +167,29 @@ public class SWCImportDialog extends JDialog {
 			offsetPanel.getField(1).setText(String.valueOf(worldOriginOffset[1]));
 			offsetPanel.getField(2).setText(String.valueOf(worldOriginOffset[2]));
 		} else {
-			offsetPanel.getField(0).setText(prefs.get("swci.xoff", "0"));
-			offsetPanel.getField(1).setText(prefs.get("swci.yoff", "0"));
-			offsetPanel.getField(2).setText(prefs.get("swci.zoff", "0"));
+			offsetPanel.getField(0).setText(pref(prefs, "swci.xoff", "0"));
+			offsetPanel.getField(1).setText(pref(prefs, "swci.yoff", "0"));
+			offsetPanel.getField(2).setText(pref(prefs, "swci.zoff", "0"));
 		}
-		scalingPanel.getField(0).setText(prefs.get("swci.xscl", "1"));
-		scalingPanel.getField(1).setText(prefs.get("swci.yscl", "1"));
-		scalingPanel.getField(2).setText(prefs.get("swci.zscl", "1"));
-		scalingPanel.getField(3).setText(prefs.get("swci.rscl", "1"));
+		scalingPanel.getField(0).setText(pref(prefs, "swci.xscl", "1"));
+		scalingPanel.getField(1).setText(pref(prefs, "swci.yscl", "1"));
+		scalingPanel.getField(2).setText(pref(prefs, "swci.zscl", "1"));
+		scalingPanel.getField(3).setText(pref(prefs, "swci.rscl", "1"));
 	}
 	
+	// Prefs are null if the dialog is not tied to SNT's UI
+	private static String pref(final SNTPrefs prefs, final String key, final String defaultValue) {
+		return (prefs == null) ? defaultValue : prefs.get(key, defaultValue);
+	}
+
 	private void loadFieldPrefs(final SNTPrefs prefs) {
+		if (prefs == null) return;
 		replaceExistingPaths = prefs.getBoolean("swci.replace", false);
 		assumePixelCoordinates = prefs.getBoolean("swci.pixelcc", false);
 	}
 
 	private File getLastLoadedFile(final SNTPrefs prefs) {
-		final String pref = prefs.get("swci.lastpath", "");
+		final String pref = pref(prefs, "swci.lastpath", "");
 		return (pref.isEmpty()) ? new File(SNTPrefs.lastKnownDir(), "SNT.swc") : new File(pref);
 	}
 

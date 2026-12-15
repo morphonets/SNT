@@ -64,6 +64,7 @@ import java.io.File;
 import java.io.IOException;
 import java.util.*;
 import java.util.concurrent.Future;
+import java.util.stream.IntStream;
 
 /**
  * Static utilities for handling and manipulation of {@link RandomAccessibleInterval}s
@@ -579,7 +580,7 @@ public class ImgUtils {
     }
 
     /**
-     * @param dimensions
+     * @param dimensions the dimensions array
      * @return the index of the largest dimension
      */
     public static int maxDimension(final long[] dimensions) {
@@ -712,6 +713,258 @@ public class ImgUtils {
         return net.imglib2.converter.Converters.convert((RandomAccessibleInterval) rai,
                 (net.imglib2.converter.Converter<RealType<?>, FloatType>) (a, b) -> b.setReal(a.getRealDouble()),
                 new FloatType());
+    }
+
+    /** How a voxel of a coarser grid is assigned a label from the voxels of a finer one that it covers */
+    public enum LabelReduction {
+        /** The most frequent label, background included */
+        MAJORITY,
+        /** The most frequent non-zero label, if any (thin structures are not lost to the background) */
+        FOREGROUND
+    }
+
+    private static final double LABEL_EPS = 1e-6;
+    private static final long LABEL_MAX_BLOCK = 1L << 22;
+
+    /**
+     * The voxels of a target grid that cover a region of a source grid, for a mapping between the two as in
+     * {@link #rescaleLabels(RandomAccessibleInterval, double[], double[], Interval, LabelReduction)}
+     *
+     * @param source the region, in voxel indices of the source grid
+     * @param a      per-axis (x, y, z) scale of the mapping q = a * p + b, in pixel-edge coordinates
+     * @param b      per-axis (x, y, z) offset of the mapping
+     * @return the smallest interval of the target grid that contains the region
+     */
+    public static FinalInterval mapFootprint(final Interval source, final double[] a, final double[] b) {
+        final long[] min = new long[3];
+        final long[] max = new long[3];
+        for (int d = 0; d < 3; d++) {
+            final double q0 = a[d] * source.min(d) + b[d];
+            final double q1 = a[d] * (source.max(d) + 1) + b[d];
+            min[d] = (long) Math.floor(Math.min(q0, q1) + LABEL_EPS);
+            max[d] = Math.max(min[d], (long) Math.ceil(Math.max(q0, q1) - LABEL_EPS) - 1);
+        }
+        return new FinalInterval(min, max);
+    }
+
+    private static void checkScale(final double[] a) {
+        for (final double v : a)
+            if (!(v > 0) || Double.isInfinite(v)) throw new IllegalArgumentException("Invalid scale: " + v);
+    }
+
+    /**
+     * Maps a label image (or a binary mask) between voxel grids, without ever creating new labels. A voxel of the
+     * target that falls within a single voxel of the source takes its value. One that covers several voxels (the
+     * target being coarser) takes the value defined by {@code reduction}. Voxels of the target outside the source
+     * are set to 0.
+     * <p>
+     * The grids are related by {@code q = a * p + b} (per axis), where {@code p} and {@code q} are pixel-edge
+     * coordinates (voxel {@code i} spans {@code [i, i+1]}) of the source and target, respectively.
+     *
+     * @param labels    the source (3D), with integer labels
+     * @param a         per-axis (x, y, z) scale of the mapping
+     * @param b         per-axis (x, y, z) offset of the mapping
+     * @param target    the region of the target grid to compute, in voxel indices
+     * @param reduction the rule used when a voxel of the target covers several voxels of the source
+     * @param <T>       the pixel type
+     * @return a new in-memory image of the target region (zero-min), of the same type as {@code labels}
+     * @throws IllegalArgumentException if the inputs are not 3D, the result is too large for an in-memory image,
+     *                                  or the scale of the mapping is too small
+     */
+    public static <T extends RealType<T> & NativeType<T>> Img<T> rescaleLabels(
+            final RandomAccessibleInterval<T> labels, final double[] a, final double[] b, final Interval target,
+            final LabelReduction reduction) {
+        if (labels.numDimensions() != 3 || target.numDimensions() != 3 || a.length != 3 || b.length != 3)
+            throw new IllegalArgumentException("Only 3D images are supported");
+        checkScale(a);
+        final long[] dims = Intervals.dimensionsAsLongArray(target);
+        if (dims[0] * dims[1] * dims[2] > Integer.MAX_VALUE)
+            throw new IllegalArgumentException("The result exceeds the maximum size of an in-memory image");
+        // Source voxels covered by each target voxel, per axis: [lo, hi], with lo > hi if outside the source
+        final long[][] lo = new long[3][];
+        final long[][] hi = new long[3][];
+        long blockSize = 1;
+        for (int d = 0; d < 3; d++) {
+            lo[d] = new long[(int) dims[d]];
+            hi[d] = new long[(int) dims[d]];
+            long widest = 1;
+            for (int k = 0; k < dims[d]; k++) {
+                final long j = target.min(d) + k;
+                final double e0 = (j - b[d]) / a[d];
+                final double e1 = (j + 1 - b[d]) / a[d];
+                long l = (long) Math.floor(e0 + LABEL_EPS);
+                long h = (long) Math.ceil(e1 - LABEL_EPS) - 1;
+                if (h < l) l = h = (long) Math.floor(0.5 * (e0 + e1));
+                lo[d][k] = Math.max(l, labels.min(d));
+                hi[d][k] = Math.min(h, labels.max(d));
+                widest = Math.max(widest, hi[d][k] - lo[d][k] + 1);
+            }
+            blockSize *= widest;
+        }
+        if (blockSize > LABEL_MAX_BLOCK)
+            throw new IllegalArgumentException("The target grid is too coarse relative to the source");
+        final boolean foreground = reduction == LabelReduction.FOREGROUND;
+        final long maxBlock = blockSize;
+        final Img<T> out = new ArrayImgFactory<>(labels.getType().createVariable()).create(dims);
+        // One buffer per worker thread (not per slice): blocks can be large
+        final ThreadLocal<long[]> buffers = ThreadLocal.withInitial(() -> new long[(int) maxBlock]);
+        IntStream.range(0, (int) dims[2]).parallel().forEach(kz -> {
+            final RandomAccess<T> in = labels.randomAccess();
+            final RandomAccess<T> o = out.randomAccess();
+            final long[] buf = buffers.get();
+            final long z0 = lo[2][kz];
+            final long z1 = hi[2][kz];
+            if (z0 > z1) return;
+            for (int ky = 0; ky < dims[1]; ky++) {
+                final long y0 = lo[1][ky];
+                final long y1 = hi[1][ky];
+                if (y0 > y1) continue;
+                for (int kx = 0; kx < dims[0]; kx++) {
+                    final long x0 = lo[0][kx];
+                    final long x1 = hi[0][kx];
+                    if (x0 > x1) continue;
+                    final double value;
+                    if (x0 == x1 && y0 == y1 && z0 == z1) {
+                        in.setPosition(new long[] { x0, y0, z0 });
+                        value = in.get().getRealDouble();
+                    } else {
+                        int n = 0;
+                        for (long z = z0; z <= z1; z++) {
+                            for (long y = y0; y <= y1; y++) {
+                                in.setPosition(new long[] { x0, y, z });
+                                for (long x = x0; x <= x1; x++) {
+                                    buf[n++] = Math.round(in.get().getRealDouble());
+                                    in.fwd(0);
+                                }
+                            }
+                        }
+                        value = reduceLabels(buf, n, foreground);
+                    }
+                    if (value != 0) {
+                        o.setPosition(new long[] { kx, ky, kz });
+                        o.get().setReal(value);
+                    }
+                }
+            }
+        });
+        return out;
+    }
+
+    /**
+     * Maps an intensity image between voxel grids, for a mapping as in
+     * {@link #rescaleLabels(RandomAccessibleInterval, double[], double[], Interval, LabelReduction)}. A voxel of the
+     * target that falls within a voxel of the source (the target being finer) is linearly interpolated from the
+     * neighboring voxels of the source, per axis. One that covers several voxels (the target being coarser) takes
+     * their mean, the way pyramid levels are usually built. Axes are treated independently, so that both can apply
+     * to a single image. Voxels of the target outside the source are set to 0.
+     *
+     * @param img    the source (3D)
+     * @param a      per-axis (x, y, z) scale of the mapping
+     * @param b      per-axis (x, y, z) offset of the mapping
+     * @param target the region of the target grid to compute, in voxel indices
+     * @param <T>    the pixel type
+     * @return a new in-memory image of the target region (zero-min), of the same type as {@code img}. Integer types
+     *         are rounded
+     * @throws IllegalArgumentException if the inputs are not 3D or the result is too large for an in-memory image
+     */
+    public static <T extends RealType<T> & NativeType<T>> Img<T> rescaleIntensity(
+            final RandomAccessibleInterval<T> img, final double[] a, final double[] b, final Interval target) {
+        if (img.numDimensions() != 3 || target.numDimensions() != 3 || a.length != 3 || b.length != 3)
+            throw new IllegalArgumentException("Only 3D images are supported");
+        checkScale(a);
+        final long[] dims = Intervals.dimensionsAsLongArray(target);
+        if (dims[0] * dims[1] * dims[2] > Integer.MAX_VALUE)
+            throw new IllegalArgumentException("The result exceeds the maximum size of an in-memory image");
+        // Source voxels contributing to each target voxel, per axis, and their weights. Null if outside the source
+        final long[][][] idx = new long[3][][];
+        final double[][][] wgt = new double[3][][];
+        for (int d = 0; d < 3; d++) {
+            idx[d] = new long[(int) dims[d]][];
+            wgt[d] = new double[(int) dims[d]][];
+            final long min = img.min(d);
+            final long max = img.max(d);
+            for (int k = 0; k < dims[d]; k++) {
+                final long j = target.min(d) + k;
+                final double e0 = (j - b[d]) / a[d];
+                final double e1 = (j + 1 - b[d]) / a[d];
+                if (e1 - e0 > 1 + LABEL_EPS) { // Several voxels: mean
+                    final long l = Math.max((long) Math.floor(e0 + LABEL_EPS), min);
+                    final long h = Math.min((long) Math.ceil(e1 - LABEL_EPS) - 1, max);
+                    if (l > h) continue;
+                    idx[d][k] = new long[(int) (h - l + 1)];
+                    wgt[d][k] = new double[idx[d][k].length];
+                    for (int i = 0; i < idx[d][k].length; i++) {
+                        idx[d][k][i] = l + i;
+                        wgt[d][k][i] = 1d / idx[d][k].length;
+                    }
+                } else { // At most one voxel: linear interpolation between voxel centers
+                    final double center = 0.5 * (e0 + e1);
+                    if (center < min || center > max + 1) continue;
+                    final double c = center - 0.5;
+                    final long i0 = (long) Math.floor(c);
+                    final double t = c - i0;
+                    if (t < LABEL_EPS) {
+                        idx[d][k] = new long[] { Math.min(Math.max(i0, min), max) };
+                        wgt[d][k] = new double[] { 1 };
+                    } else {
+                        idx[d][k] = new long[] { Math.min(Math.max(i0, min), max),
+                                Math.min(Math.max(i0 + 1, min), max) };
+                        wgt[d][k] = new double[] { 1 - t, t };
+                    }
+                }
+            }
+        }
+        final Img<T> out = new ArrayImgFactory<>(img.getType().createVariable()).create(dims);
+        IntStream.range(0, (int) dims[2]).parallel().forEach(kz -> {
+            final long[] zs = idx[2][kz];
+            if (zs == null) return;
+            final RandomAccess<T> in = img.randomAccess();
+            final RandomAccess<T> o = out.randomAccess();
+            for (int ky = 0; ky < dims[1]; ky++) {
+                final long[] ys = idx[1][ky];
+                if (ys == null) continue;
+                for (int kx = 0; kx < dims[0]; kx++) {
+                    final long[] xs = idx[0][kx];
+                    if (xs == null) continue;
+                    double sum = 0;
+                    for (int iz = 0; iz < zs.length; iz++) {
+                        in.setPosition(zs[iz], 2);
+                        for (int iy = 0; iy < ys.length; iy++) {
+                            in.setPosition(ys[iy], 1);
+                            final double wyz = wgt[2][kz][iz] * wgt[1][ky][iy];
+                            for (int ix = 0; ix < xs.length; ix++) {
+                                in.setPosition(xs[ix], 0);
+                                sum += wyz * wgt[0][kx][ix] * in.get().getRealDouble();
+                            }
+                        }
+                    }
+                    o.setPosition(kx, 0);
+                    o.setPosition(ky, 1);
+                    o.setPosition(kz, 2);
+                    o.get().setReal(sum);
+                }
+            }
+        });
+        return out;
+    }
+
+    // The most frequent value of buf[0, n) (the smallest one if there is a tie)
+    private static long reduceLabels(final long[] buf, final int n, final boolean ignoreZero) {
+        Arrays.sort(buf, 0, n);
+        long best = 0;
+        int bestCount = 0;
+        int i = 0;
+        while (i < n) {
+            int j = i;
+            final long v = buf[i];
+            while (j < n && buf[j] == v) j++;
+            if ((!ignoreZero || v != 0) && j - i > bestCount) {
+                best = v;
+                bestCount = j - i;
+            }
+            i = j;
+        }
+        return best;
     }
 
     /**

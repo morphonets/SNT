@@ -33,13 +33,16 @@ import sc.fiji.snt.gui.FileInspector;
 import sc.fiji.snt.gui.FileDrop;
 import sc.fiji.snt.gui.ContextMenuCommand;
 import sc.fiji.snt.gui.GuiUtils;
+import sc.fiji.snt.analysis.RoiConverter;
 import sc.fiji.snt.util.ImpUtils;
 import ij.ImagePlus;
+import ij.gui.Roi;
 import sc.fiji.snt.util.BigDataUtils;
 import sc.fiji.snt.gui.ScriptInstaller;
 import sc.fiji.snt.gui.IconFactory;
 import sc.fiji.snt.gui.MaterializeRegionDialog;
 import sc.fiji.snt.gui.SNTCommandFinder;
+import sc.fiji.snt.gui.SWCImportDialog;
 import sc.fiji.snt.tracing.SearchInterface;
 import sc.fiji.snt.util.BoundingBox;
 import sc.fiji.snt.util.IOUtils;
@@ -61,6 +64,9 @@ import java.util.*;
 import java.util.List;
 import java.util.concurrent.Future;
 
+import static sc.fiji.snt.viewer.AbstractBigViewer.Actions.getDefaultDir;
+import static sc.fiji.snt.viewer.AbstractBigViewer.Actions.setDefaultDir;
+
 /**
  * Abstract base for SNT's BigDataViewer-family viewers ({@link Bvv}, {@link Bdv}, etc.).
  *
@@ -78,7 +84,7 @@ import java.util.concurrent.Future;
  */
 public abstract class AbstractBigViewer {
 
-    static { net.imagej.patcher.LegacyInjector.preinit(); }
+    static { net.imagej.patcher.LegacyInjector.preinit(); } // required for _every_ class that imports ij. classes
 
     /** Most recently instantiated viewer; scripting convenience. */
     protected static volatile AbstractBigViewer lastInstance;
@@ -483,6 +489,13 @@ public abstract class AbstractBigViewer {
      */
     protected final Set<String> syncedPathManagerLabels = new HashSet<>();
 
+    /**
+     * Keys of {@link #renderedTrees} that are overlays only, i.e., that are not mirrored from the Path Manager (see
+     * {@link #addOverlays(File[])}). They are never pruned by {@link #syncPathManagerList()}, and are not offered to
+     * interactive operations (see {@link #getInteractiveTrees()}). Guarded by {@link #renderedTreesLock}
+     */
+    protected final Set<String> overlayLabels = new HashSet<>();
+
     /** Source file/URL of each dataset shown (keyed by identity: an {@link AbstractSpimData} or a {@link BigDataUtils.N5Sources}) */
     protected final Map<Object, String> datasetPaths = new IdentityHashMap<>();
 
@@ -563,6 +576,7 @@ public abstract class AbstractBigViewer {
             if (disposed) return;
             disposed = true;
             renderedTrees.clear();
+            overlayLabels.clear();
             syncedPathManagerLabels.clear();
         }
         try {
@@ -611,6 +625,7 @@ public abstract class AbstractBigViewer {
             final java.util.Iterator<java.util.Map.Entry<String, Tree>> it = renderedTrees.entrySet().iterator();
             while (it.hasNext()) {
                 final java.util.Map.Entry<String, Tree> entry = it.next();
+                if (overlayLabels.contains(entry.getKey())) continue; // not from the Path Manager
                 final Tree replacement = newByLabel.remove(entry.getValue().getLabel());
                 if (replacement != null) entry.setValue(replacement); // same key: reuse, don't re-add
                 else it.remove(); // no longer in the Path Manager
@@ -637,6 +652,55 @@ public abstract class AbstractBigViewer {
                 return new Dimension(0, super.getPreferredSize().height);
             }
         };
+    }
+
+    private static final String LEVELS_CARD = "Coarse ↔ Fine Tools";
+    private JComponent resolutionLevelsCard;
+
+    /**
+     * Adds the "Fiji Hand-off" card, collapsed. Its buttons do not track the state of the viewer: actions
+     * report unmet preconditions when triggered. Call it after adding the other cards, so that it is listed last
+     * (see also {@link #readdResolutionLevelsCard(bdv.ui.CardPanel)})
+     */
+    protected void addResolutionLevelsCard(final bdv.ui.CardPanel cp, final Actions actions) {
+        if (cp == null) return;
+        final JToolBar bar = createToolbar();
+        bar.setFloatable(false);
+        final JPopupMenu extractMenu = new JPopupMenu();
+        if (snt == null) // SNT-linked viewers have this one in SNT's UI
+            extractMenu.add(new JMenuItem(actions.materializeRegionAction()));
+        extractMenu.add(new JMenuItem(actions.extractMatchingAction()));
+        final JButton extract = GuiUtils.Buttons.OptionsButton("Extract", IconFactory.GLYPH.CROP, null, 1f,
+                extractMenu);
+        extract.setToolTipText("<html>Extract a region as an image, at a given resolution level");
+        bar.add(extract);
+        bar.addSeparator();
+        final JPopupMenu scaleMenu = new JPopupMenu();
+        scaleMenu.add(new JMenuItem(actions.scaleImageAction()));
+        scaleMenu.add(new JMenuItem(actions.scaleRoisAction()));
+        final JButton scale = GuiUtils.Buttons.OptionsButton("Scale Images/ROIs", IconFactory.GLYPH.RESIZE, null, 1f,
+                scaleMenu);
+        scale.setToolTipText("<html>Map images and ROIs between resolution levels");
+        bar.add(scale);
+        final JPopupMenu overlayMenu = new JPopupMenu();
+        overlayMenu.add(new JMenuItem(actions.overlayAction()));
+        overlayMenu.add(new JMenuItem(actions.importMarkersAction()));
+        overlayMenu.addSeparator();
+        overlayMenu.add(new JMenuItem(actions.clearOverlaysAction()));
+        final JButton overlay = GuiUtils.Buttons.OptionsButton("Load", IconFactory.GLYPH.LAYERS,
+                null, 1f, overlayMenu);
+        overlay.setToolTipText("<html>Bring reconstructions (display only) and markers (markers table) into the viewer");
+        bar.add(overlay);
+        resolutionLevelsCard = bar;
+        cp.addCard(LEVELS_CARD, bar, false);
+        resizeCardPanelsAsNeeded(bar);
+    }
+
+    /** Moves the "Fiji Hand-off" card (if any) to the end of the card panel, e.g., after cards were reordered */
+    protected void readdResolutionLevelsCard(final bdv.ui.CardPanel cp) {
+        if (cp == null || resolutionLevelsCard == null) return;
+        cp.removeCard(LEVELS_CARD);
+        cp.addCard(LEVELS_CARD, resolutionLevelsCard, false);
     }
 
     /** Recursively finds the widest preferred width among any JToolBar descendants of {@code c} */
@@ -1844,7 +1908,7 @@ public abstract class AbstractBigViewer {
         final File sidecar = getSidecarSettingsFile();
         if (sidecar != null && (sidecar.isFile() || sidecar.getParentFile().canWrite())) return sidecar;
         final File suggested = getSuggestedSettingsFile();
-        return (suggested != null) ? suggested : new File(Actions.getDefaultDir(), sidecarSuffix());
+        return (suggested != null) ? suggested : new File(getDefaultDir(), sidecarSuffix());
     }
 
     /** The (possibly non-existent) settings file next to the primary source. Null if not applicable */
@@ -1857,7 +1921,7 @@ public abstract class AbstractBigViewer {
         try {
             loadViewerSettings(f.getAbsolutePath());
             showViewerMessage(String.format("%s loaded", f.getName()));
-            Actions.setDefaultDir(f);
+            setDefaultDir(f);
         } catch (final Exception ex) {
             getGuiUtils().error(ex.getMessage());
         }
@@ -2298,6 +2362,10 @@ public abstract class AbstractBigViewer {
      * Subclasses may override if they need to track per-tree state beyond the shared map.
      */
     protected void addTree(final Tree tree, final boolean syncNow) {
+        addTree(tree, syncNow, false);
+    }
+
+    private void addTree(final Tree tree, final boolean syncNow, final boolean overlayOnly) {
         if (tree == null || tree.isEmpty())
             throw new IllegalArgumentException("Tree cannot be null or empty");
         // See renderedTreesLock: getUniqueLabel() also reads renderedTrees, so it must be
@@ -2306,6 +2374,7 @@ public abstract class AbstractBigViewer {
         synchronized (renderedTreesLock) {
             final String label = getUniqueLabel(tree);
             renderedTrees.put(label, tree);
+            if (overlayOnly) overlayLabels.add(label);
         }
         if (syncNow) syncOverlays();
     }
@@ -2395,6 +2464,7 @@ public abstract class AbstractBigViewer {
         final boolean existed;
         synchronized (renderedTreesLock) {
             existed = renderedTrees.remove(treeLabel) != null;
+            overlayLabels.remove(treeLabel);
         }
         if (existed) syncOverlays();
         return existed;
@@ -2404,6 +2474,7 @@ public abstract class AbstractBigViewer {
     public void clearAllTrees() {
         synchronized (renderedTreesLock) {
             renderedTrees.clear();
+            overlayLabels.clear();
         }
         syncOverlays();
     }
@@ -2420,6 +2491,77 @@ public abstract class AbstractBigViewer {
     public Collection<Tree> getRenderedTrees() {
         synchronized (renderedTreesLock) {
             return List.copyOf(renderedTrees.values());
+        }
+    }
+
+    /**
+     * Loads reconstruction files (SWC, JSON, TRACES) and renders them as overlays only: unlike {@link #add(File[])},
+     * the trees are not meant to mirror the Path Manager. In SNT-tethered viewers, they survive
+     * {@link #syncPathManagerList()} and cannot be picked by interactive operations (e.g., forking). Each file gets a
+     * distinct color. Safe to call from any thread
+     *
+     * @param reconstructionFiles the files to load; null or empty is silently ignored
+     * @return the number of trees overlaid
+     * @see #clearOverlays()
+     */
+    public int addOverlays(final File[] reconstructionFiles) {
+        return addOverlays(reconstructionFiles, null, null);
+    }
+
+    // See loadTrees(). The messages of files that could not be loaded are added to errors, if not null
+    private int addOverlays(final File[] reconstructionFiles, final double[] swcSettings, final List<String> errors) {
+        if (reconstructionFiles == null || reconstructionFiles.length == 0) return 0;
+        final org.scijava.util.ColorRGB[] colors = SNTColor.getDistinctColors(reconstructionFiles.length);
+        int n = 0;
+        for (int i = 0; i < reconstructionFiles.length; i++) {
+            try {
+                final Collection<Tree> trees = loadTrees(reconstructionFiles[i], swcSettings);
+                if (trees == null) continue;
+                for (final Tree tree : trees) {
+                    if (tree.isEmpty()) continue;
+                    tree.setColor(colors[i]);
+                    addTree(tree, false, true);
+                    n++;
+                }
+            } catch (final Exception ex) {
+                SNTUtils.log("Could not load " + reconstructionFiles[i].getName() + ": " + ex.getMessage());
+                if (errors != null) errors.add(reconstructionFiles[i].getName() + ": " + ex.getMessage());
+            }
+        }
+        syncOverlays();
+        return n;
+    }
+
+    /**
+     * Removes the trees added by {@link #addOverlays(File[])}, leaving all other trees (e.g., those of the Path
+     * Manager) untouched.
+     *
+     * @return the number of trees removed
+     */
+    public int clearOverlays() {
+        final int n;
+        synchronized (renderedTreesLock) {
+            n = overlayLabels.size();
+            renderedTrees.keySet().removeAll(overlayLabels);
+            overlayLabels.clear();
+        }
+        if (n > 0) syncOverlays();
+        return n;
+    }
+
+    /**
+     * Returns a snapshot of the rendered trees that can take part in interactive operations: all except the
+     * overlay-only ones (see {@link #addOverlays(File[])}), whose paths are not known to the Path Manager.
+     *
+     * @return the trees (insertion order)
+     */
+    protected Collection<Tree> getInteractiveTrees() {
+        synchronized (renderedTreesLock) {
+            final List<Tree> trees = new ArrayList<>(renderedTrees.size());
+            renderedTrees.forEach((label, tree) -> {
+                if (!overlayLabels.contains(label)) trees.add(tree);
+            });
+            return trees;
         }
     }
 
@@ -2712,6 +2854,70 @@ public abstract class AbstractBigViewer {
                 @Override
                 public void actionPerformed(final ActionEvent e) {
                     materializeRegion();
+                }
+            };
+        }
+
+        /** Extracts the region of an open image at another level, see {@link #extractMatchingRegion()} */
+        Action extractMatchingAction() {
+            return new AbstractAction("Matching Region of Fiji's Active Image...",
+                    IconFactory.menuIcon(IconFactory.GLYPH.IMAGE)) {
+                @Override
+                public void actionPerformed(final ActionEvent e) {
+                    extractMatchingRegion();
+                }
+            };
+        }
+
+        /** Maps ROIs between resolution levels, see {@link #scaleRois()} */
+        Action scaleRoisAction() {
+            return new AbstractAction("Scale Existing ROIs...", IconFactory.menuIcon('\uf5ee', true)) {
+                @Override
+                public void actionPerformed(final ActionEvent e) {
+                    scaleRois();
+                }
+            };
+        }
+
+        /** Maps an image between resolution levels, see {@link #scaleImage()} */
+        Action scaleImageAction() {
+            return new AbstractAction("Scale Fiji's Active Image...", IconFactory.menuIcon(IconFactory.GLYPH.IMAGE)) {
+                @Override
+                public void actionPerformed(final ActionEvent e) {
+                    scaleImage();
+                }
+            };
+        }
+
+        /** Renders reconstruction files as overlays only, see {@link #addOverlays(File[])} */
+        Action overlayAction() {
+            return new AbstractAction("Unscaled SWC(s)...", IconFactory.menuIcon(IconFactory.GLYPH.IMPORT)) {
+                @Override
+                public void actionPerformed(final ActionEvent e) {
+                    final File[] files = getGuiUtils().getReconstructionFiles(getDefaultDir());
+                    if (files == null || files.length == 0) return;
+                    setDefaultDir(files[0]);
+                    overlayReconstructions(files);
+                }
+            };
+        }
+
+        /** Adds markers from a CSV file to the markers table, see {@link #importMarkers()} */
+        Action importMarkersAction() {
+            return new AbstractAction("Unscaled Markers (CSV)...", IconFactory.menuIcon(IconFactory.GLYPH.MAP_PIN)) {
+                @Override
+                public void actionPerformed(final ActionEvent e) {
+                    importMarkers();
+                }
+            };
+        }
+
+        Action clearOverlaysAction() {
+            return new AbstractAction("Remove Displayed Reconstructions", IconFactory.menuIcon(IconFactory.GLYPH.TRASH)) {
+                @Override
+                public void actionPerformed(final ActionEvent e) {
+                    final int n = clearOverlays();
+                    showViewerMessage((n > 0) ? n + " reconstruction(s) removed" : "No displayed reconstructions to remove");
                 }
             };
         }
@@ -3258,11 +3464,12 @@ public abstract class AbstractBigViewer {
         final BoundingBox box = dialog.getResolvedBoundingBox();
         final boolean all = dialog.isAllSourcesScope();
         final boolean fast = dialog.isFastMaterialization();
+        final int level = dialog.getLevel();
         updateStatus("Materializing region...", 0, -1);
         new SwingWorker<ImagePlus, Void>() {
             @Override
             protected ImagePlus doInBackground() {
-                return ViewerMaterializer.crop(AbstractBigViewer.this, box, all, fast);
+                return ViewerMaterializer.crop(AbstractBigViewer.this, box, all, fast, level);
             }
 
             @Override
@@ -3279,16 +3486,465 @@ public abstract class AbstractBigViewer {
     }
 
     /**
+     * Extracts the region covered by the active image (an image extracted from the active source, or tagged as such,
+     * see {@link ImpUtils#getCropMetadata(ImagePlus)}) at another resolution level. The result has the same
+     * footprint as the image, and carries its own metadata
+     */
+    private void extractMatchingRegion() {
+        final GuiUtils gui = getGuiUtils();
+        if (isPathInProgress()) {
+            gui.error("Please finish or cancel the current path first.", "Path In Progress");
+            return;
+        }
+        if (getNumResolutionLevels(-1) < 2) {
+            gui.error("The active source has a single resolution level.", "Single Level");
+            return;
+        }
+        final ImagePlus imp = ImpUtils.getCurrentImage();
+        final ImpUtils.CropMetadata tag = ImpUtils.getCropMetadata(imp);
+        if (tag == null) {
+            gui.error("<HTML>The active Fiji image has no region metadata. Images from <i>Materialize Region</i> "
+                    + "have it.<br>Masks or processed images without such metadata can get it using "
+                    + "<i>Scale Images/ROIs<br>› Scale Fiji Image...</i>", "No Metadata");
+            return;
+        }
+        final String[] labels = levelLabels();
+        final String choice = gui.getChoice("Extract the region of '" + imp.getTitle() + "' at:", "Matching Region",
+                labels, labels[(tag.level() == 0) ? labels.length - 1 : 0]);
+        if (choice == null) return;
+        final int level = Arrays.asList(labels).indexOf(choice);
+        final SNT.VoxelBounds bounds;
+        try {
+            bounds = ViewerMaterializer.resolveVoxelBounds(this, tag,
+                    new long[] { imp.getWidth(), imp.getHeight(), imp.getNSlices() }, level);
+        } catch (final IllegalArgumentException | IllegalStateException ex) {
+            gui.error(ex.getMessage(), "Region Not Available");
+            return;
+        }
+        updateStatus("Materializing region...", 0, -1);
+        new SwingWorker<ImagePlus, Void>() {
+            @Override
+            protected ImagePlus doInBackground() {
+                return ViewerMaterializer.crop(AbstractBigViewer.this, bounds, false, true, level);
+            }
+
+            @Override
+            protected void done() {
+                updateStatus(null, 0, 0);
+                try {
+                    get().show();
+                    if (bounds.clamped()) showViewerMessage("Region clipped to the extent of the data");
+                } catch (final Exception ex) {
+                    final Throwable cause = (ex.getCause() == null) ? ex : ex.getCause();
+                    gui.error("Region could not be materialized: " + cause.getMessage());
+                }
+            }
+        }.execute();
+    }
+
+    /**
+     * Maps the ROIs selected in the ROI Manager (all of them if none is selected, or the ROI of the active image if
+     * the manager is empty) from the grid of the active image to the grid of the whole volume at another resolution
+     * level (or all of them), adding the results to the ROI Manager. The grid of the active image is read from its
+     * metadata (see {@link ImpUtils#getCropMetadata(ImagePlus)}). Untagged images are assumed to cover the whole
+     * volume, at a level that the user is prompted for
+     */
+    private void scaleRois() {
+        if (getNumResolutionLevels(-1) < 2) {
+            getGuiUtils().error("The active source has a single resolution level.", "Single Level");
+            return;
+        }
+        final GuiUtils gui = getGuiUtils();
+        final ImagePlus imp = ImpUtils.getCurrentImage();
+        if (imp == null) {
+            gui.error("No image currently open in Fiji.<br" +
+                    "Please open the image the ROIs were drawn on and rerun.", "No Image");
+            return;
+        }
+        final List<Roi> rois = RoiConverter.getSelectedRois(imp);
+        if (rois.isEmpty()) {
+            gui.error("There are no ROIs to scale. Add them to the ROI Manager or draw one on the image.", "No ROIs");
+            return;
+        }
+        final int nLevels = getNumResolutionLevels(-1);
+        final ScaleDialog dialog = new ScaleDialog("Scale ROIs", imp, true, false);
+        if (!dialog.show()) return;
+        final ImpUtils.CropMetadata from = dialog.from();
+        final boolean all = dialog.toLevel() < 0;
+        final int onlyLevel = dialog.toLevel();
+        final List<Roi> result = new ArrayList<>();
+        int attempted = 0;
+        for (int l = 0; l < nLevels; l++) {
+            if (!all && l != onlyLevel) continue;
+            // No need to map to the grid that the ROIs are already on
+            if (all && l == from.level() && Arrays.equals(from.voxelMin(), new long[3])) continue;
+            final ImpUtils.CropMetadata to = ImpUtils.CropMetadata.ofLevel(l, getDownsamplingFactors(-1, l));
+            result.addAll(RoiConverter.scale(rois, from, to, " (level " + l + ")"));
+            attempted += rois.size();
+        }
+        RoiConverter.addToRoiManager(result);
+        final int n = result.size();
+        final int skipped = attempted - n;
+        showViewerMessage(n + " ROI(s) added to the ROI Manager" + ((skipped > 0) ? " (" + skipped
+                + " of unsupported type skipped)" : ""));
+    }
+
+    /**
+     * Maps the active image to the grid of the whole volume at another resolution level. Labels and masks are never
+     * interpolated, intensity values are (see {@link ImpUtils#rescaleLabels} and
+     * {@link ImpUtils#rescaleIntensity}). The result covers the footprint of the image, and is shown as a new image.
+     * The grid of the active image is read from its metadata (see {@link ImpUtils#getCropMetadata(ImagePlus)}), as in
+     * {@link #scaleRois()}
+     */
+    private void scaleImage() {
+        if (getNumResolutionLevels(-1) < 2) {
+            getGuiUtils().error("The active source has a single resolution level.", "Single Level");
+            return;
+        }
+        final GuiUtils gui = getGuiUtils();
+        final ImagePlus imp = ImpUtils.getCurrentImage();
+        if (imp == null) {
+            gui.error("No image currently open in Fiji.", "No Image");
+            return;
+        }
+        if (imp.getNChannels() > 1 || imp.getNFrames() > 1 || imp.getBitDepth() == 24) {
+            gui.error( imp.getTitle() + " cannot be parsed.<br>" +
+                    "Only single-channel, single-timepoint, grayscale images are supported.", "Unsupported Image");
+            return;
+        }
+        final ScaleDialog dialog = new ScaleDialog("Scale Image", imp, false, true);
+        if (!dialog.show()) return;
+        final ImpUtils.CropMetadata from = dialog.from();
+        final int level = dialog.toLevel();
+        final ImpUtils.CropMetadata to = ImpUtils.CropMetadata.ofLevel(level, getDownsamplingFactors(-1, level));
+        final boolean intensity = dialog.intensity();
+        final ImgUtils.LabelReduction reduction = dialog.reduction();
+        final long needed = ImpUtils.rescaledImageBytes(imp, from, to);
+        final long available = ViewerMaterializer.memoryBudget();
+        if (needed > available) {
+            gui.error(String.format("The result (%.2f GB) exceeds the memory available (%.2f GB). Choose a coarser "
+                    + "level, or crop the image first.", needed / 1e9, available / 1e9), "Not Enough Memory");
+            return;
+        }
+        updateStatus("Scaling image...", 0, -1);
+        new SwingWorker<ImagePlus, Void>() {
+            @Override
+            protected ImagePlus doInBackground() {
+                return intensity ? ImpUtils.rescaleIntensity(imp, from, to)
+                        : ImpUtils.rescaleLabels(imp, from, to, reduction);
+            }
+
+            @Override
+            protected void done() {
+                updateStatus(null, 0, 0);
+                try {
+                    get().show();
+                } catch (final Exception ex) {
+                    final Throwable cause = (ex.getCause() == null) ? ex : ex.getCause();
+                    gui.error("Image could not be scaled: " + cause.getMessage());
+                }
+            }
+        }.execute();
+    }
+
+    // Loading may take long: off the EDT
+    private void overlayReconstructions(final File[] selected) {
+        final File[] files = selected.clone();
+        // SWC files may need an offset, scaling or be in pixel coordinates (e.g., from outside SNT): the settings
+        // of the import dialog, previewing the first one, apply to all SWC files selected
+        double[] swc = null;
+        int first = -1;
+        for (int i = 0; i < files.length && first < 0; i++) {
+            final String name = files[i].getName().toLowerCase();
+            if (name.endsWith(".swc") || name.endsWith(".eswc")) first = i;
+        }
+        if (first >= 0) {
+            final SWCImportDialog dialog = new SWCImportDialog(
+                    SwingUtilities.getWindowAncestor(getGuiUtils().getParent()), files[first], null);
+            if (!dialog.succeeded()) return;
+            files[first] = dialog.getFile();
+            final double[] o = dialog.getOffsets();
+            final double[] s = dialog.getScalingFactors();
+            final boolean px = dialog.isAssumePixelCoordinates();
+            if (px || o[0] != 0 || o[1] != 0 || o[2] != 0 || s[0] != 1 || s[1] != 1 || s[2] != 1 || s[3] != 1)
+                swc = new double[] { px ? 1 : 0, o[0], o[1], o[2], s[0], s[1], s[2], s[3] };
+        }
+        final double[] swcSettings = swc;
+        updateStatus("Loading reconstructions...", 0, -1);
+        final List<String> errors = Collections.synchronizedList(new ArrayList<>());
+        new SwingWorker<Integer, Void>() {
+            @Override
+            protected Integer doInBackground() {
+                return addOverlays(files, swcSettings, errors);
+            }
+
+            @Override
+            protected void done() {
+                updateStatus(null, 0, 0);
+                try {
+                    final int n = get();
+                    if (errors.isEmpty()) {
+                        showViewerMessage(n + " reconstruction(s) overlaid");
+                    } else if (n == 0) {
+                        getGuiUtils().error("Reconstructions could not be loaded:<br>" + String.join("<br>", errors));
+                    } else {
+                        showViewerMessage(n + " reconstruction(s) overlaid. " + errors.size() + " file(s) failed: "
+                                + errors.getFirst());
+                    }
+                } catch (final Exception ex) {
+                    final Throwable cause = (ex.getCause() == null) ? ex : ex.getCause();
+                    getGuiUtils().error("Reconstructions could not be overlaid: " + cause.getMessage());
+                }
+            }
+        }.execute();
+    }
+
+    // The trees of a file. swcSettings, if not null, are {pixel coordinates (0/1), offset xyz, scaling xyz and
+    // radius} for SWC files
+    private Collection<Tree> loadTrees(final File file, final double[] swcSettings) {
+        final String name = file.getName().toLowerCase();
+        if (swcSettings == null || !(name.endsWith(".swc") || name.endsWith(".eswc")))
+            return Tree.listFromFile(file.getAbsolutePath());
+        final ij.measure.Calibration cal = ViewerMaterializer.calibration(this); // pixel coordinates: level 0
+        final PathAndFillManager pafm = new PathAndFillManager(cal.pixelWidth, cal.pixelHeight, cal.pixelDepth,
+                cal.getUnit());
+        final double[] v = swcSettings;
+        // Offsets are applied before the conversion to world units, which ignores the origin of the source
+        final double[] origin = primarySourceTranslation();
+        final boolean px = v[0] == 1;
+        final double ox = v[1] + ((px && cal.pixelWidth > 0) ? origin[0] / cal.pixelWidth : 0);
+        final double oy = v[2] + ((px && cal.pixelHeight > 0) ? origin[1] / cal.pixelHeight : 0);
+        final double oz = v[3] + ((px && cal.pixelDepth > 0) ? origin[2] / cal.pixelDepth : 0);
+        if (!pafm.importSWC(file.getAbsolutePath(), px, ox, oy, oz, v[4], v[5], v[6], v[7], false))
+            throw new IllegalArgumentException(file.getName() + " does not seem to contain valid SWC data");
+        return pafm.getTrees();
+    }
+
+    /**
+     * Adds markers from a CSV file to the markers table. The file can be an export of the markers table (world
+     * units) or a plain table of positions in pixels of a level of the current source, e.g., from Fiji's Point
+     * Tool. Pixel positions are mapped to world units using the voxel size and origin of that level
+     */
+    private void importMarkers() {
+        final GuiUtils gui = getGuiUtils();
+        final File file = gui.getFile(getDefaultDir(), "csv");
+        if (file == null) return;
+        setDefaultDir(file);
+        final String world = "World (calibrated) units";
+        final String[] levels = levelLabels();
+        final String[] choices = new String[levels.length + 1];
+        choices[0] = world;
+        for (int l = 0; l < levels.length; l++)
+            choices[l + 1] = "Pixels of " + levels[l].substring(0, 1).toLowerCase() + levels[l].substring(1);
+        final String choice = gui.getChoice("Coordinates in '" + file.getName() + "' are in:", "Import Markers",
+                choices, choices[0]);
+        if (choice == null) return;
+        final int level = Arrays.asList(choices).indexOf(choice) - 1;
+        java.util.function.UnaryOperator<double[]> toWorld = null;
+        if (level >= 0) {
+            final var state = getViewerState();
+            final int idx = (state == null) ? 0 : Math.max(0, state.getSources().indexOf(getCurrentSource()));
+            final var levelInfos = getSourceLevels(idx);
+            if (level >= levelInfos.size()) {
+                gui.error("The resolution levels of the current source are not available.");
+                return;
+            }
+            final double[] s = levelInfos.get(level).spacing();
+            final double[] o = levelInfos.get(level).origin();
+            toWorld = p -> new double[] { o[0] + p[0] * s[0], o[1] + p[1] * s[1], o[2] + p[2] * s[2] };
+        }
+        try {
+            final int n = getMarkerManager().append(file, toWorld, Color.CYAN);
+            getMarkerManager().showPanel();
+            showViewerMessage(n + " marker(s) added");
+        } catch (final Exception ex) {
+            gui.error("Markers could not be imported: " + ex.getMessage());
+        }
+    }
+
+    // Labels of the resolution levels of the current source
+    private String[] levelLabels() {
+        final String[] labels = new String[getNumResolutionLevels(-1)];
+        for (int l = 0; l < labels.length; l++)
+            labels[l] = ViewerMaterializer.levelLabel(l, getDownsamplingFactors(-1, l));
+        return labels;
+    }
+
+    /**
+     * The prompt of {@link #scaleRois()} and {@link #scaleImage()}: the level the active image comes from (read from
+     * its metadata or, if it has none, asked for: the image is then assumed to cover the whole volume), the target
+     * level and, for images, what they contain and how to downsample labels
+     */
+    private final class ScaleDialog {
+
+        private static final String LABELS = "Labels or binary mask (never interpolated)";
+        private static final String INTENSITY = "Intensity values (interpolated)";
+        private static final String MOST_FREQUENT = "Most frequent label";
+        private static final String NON_ZERO = "Most frequent non-zero label (keeps thin structures)";
+
+        private final String title;
+        private final ImagePlus imp;
+        private final ImpUtils.CropMetadata tagged;
+        // Open tagged images of the same size, that untagged images can take their location from
+        private final List<ImagePlus> refs = new java.util.ArrayList<>();
+        private final JComboBox<String> refCombo = new JComboBox<>();
+        private final JLabel note = new JLabel("<html><i>No resolution metadata: assumed to cover the whole volume");
+        private final int nLevels;
+        private final JComboBox<String> fromCombo;
+        private final JComboBox<String> toCombo;
+        private final JComboBox<String> kindCombo;
+        private final JComboBox<String> ruleCombo;
+        private final JPanel panel = new JPanel(new GridBagLayout());
+
+        ScaleDialog(final String title, final ImagePlus imp, final boolean allLevels, final boolean imageOptions) {
+            this.title = title;
+            this.imp = imp;
+            tagged = ImpUtils.getCropMetadata(imp);
+            if (tagged == null) {
+                for (final ImagePlus other : ImpUtils.getOpenImages()) {
+                    if (other == imp || ImpUtils.getCropMetadata(other) == null) continue;
+                    if (other.getWidth() == imp.getWidth() && other.getHeight() == imp.getHeight()
+                            && other.getNSlices() == imp.getNSlices()) refs.add(other);
+                }
+            }
+            final String[] labels = levelLabels();
+            nLevels = labels.length;
+            fromCombo = new JComboBox<>(labels);
+            toCombo = new JComboBox<>(labels);
+            if (allLevels) toCombo.addItem("All levels");
+            kindCombo = new JComboBox<>();
+            ruleCombo = new JComboBox<>(new String[] { MOST_FREQUENT, NON_ZERO });
+            ruleCombo.setSelectedItem(NON_ZERO);
+            int row = 0;
+            addRow(row++, "Image:", new JLabel(imp.getTitle()));
+            if (tagged != null) {
+                addRow(row++, "Image level:", new JLabel(describe(tagged)));
+            } else {
+                if (!refs.isEmpty()) {
+                    refCombo.addItem("None (whole volume)");
+                    for (final ImagePlus ref : refs) refCombo.addItem(ref.getTitle());
+                    refCombo.setSelectedIndex(1);
+                    refCombo.addActionListener(e -> refChanged());
+                    addRow(row++, "Location from:", refCombo);
+                }
+                addRow(row++, "Image level:", fromCombo);
+                addRow(row++, "", note);
+                refChanged();
+            }
+            addRow(row++, "Scale to:", toCombo);
+            if (imageOptions) {
+                // Binary masks and images with a color LUT are most likely labels. Non-integer 32-bit data is
+                // rejected when scaling (ImpUtils#rescaleLabels), instead of scanning the pixels here
+                final boolean likelyLabels = imp.getProcessor().isColorLut()
+                        || (imp.getBitDepth() == 8 && imp.getProcessor().isBinary());
+                kindCombo.addItem(LABELS);
+                kindCombo.addItem(INTENSITY);
+                kindCombo.setSelectedItem(likelyLabels ? LABELS : INTENSITY);
+                addRow(row++, "Image contains:", kindCombo);
+                addRow(row++, "Downsampling:", ruleCombo);
+                kindCombo.addActionListener(e -> update());
+                fromCombo.addActionListener(e -> update());
+                toCombo.addActionListener(e -> update());
+                update();
+            }
+        }
+
+        private void addRow(final int row, final String label, final JComponent field) {
+            final GridBagConstraints c = new GridBagConstraints();
+            c.gridy = row;
+            c.insets = new Insets(2, 4, 2, 4);
+            c.gridx = 0;
+            c.anchor = GridBagConstraints.EAST;
+            panel.add(new JLabel(label), c);
+            c.gridx = 1;
+            c.anchor = GridBagConstraints.WEST;
+            c.fill = GridBagConstraints.HORIZONTAL;
+            panel.add(field, c);
+        }
+
+        // Level and, for regions, the calibrated position of the first voxel
+        private String describe(final ImpUtils.CropMetadata tag) {
+            final String level = ViewerMaterializer.levelLabel(tag.level(), tag.downsampling());
+            if (Arrays.equals(tag.voxelMin(), new long[3])) return level;
+            final double[] o = ViewerMaterializer.regionOrigin(AbstractBigViewer.this, tag);
+            if (o == null) return level + " (region)";
+            return String.format(java.util.Locale.ROOT, "<html>%s, region at (%.1f, %.1f, %.1f) %s", level, o[0],
+                    o[1], o[2], ViewerMaterializer.calibration(AbstractBigViewer.this).getUnits());
+        }
+
+        private void refChanged() {
+            final boolean copied = refCombo.getSelectedIndex() > 0;
+            fromCombo.setEnabled(!copied);
+            note.setText(copied ? "<html><i>Level and location taken from the selected image"
+                    : "<html><i>No resolution metadata: assumed to cover the whole volume");
+            update();
+        }
+
+        // Metadata of the image, or of the image it takes its location from
+        private ImpUtils.CropMetadata effectiveTag() {
+            if (tagged != null) return tagged;
+            final int i = refCombo.getSelectedIndex();
+            return (i > 0) ? ImpUtils.getCropMetadata(refs.get(i - 1)) : null;
+        }
+
+        // The rule is only relevant for labels, when a voxel of the result covers several voxels of the image
+        private void update() {
+            final boolean labels = LABELS.equals(kindCombo.getSelectedItem());
+            ruleCombo.setEnabled(labels && coarsening());
+        }
+
+        private boolean coarsening() {
+            final int to = toCombo.getSelectedIndex();
+            if (to < 0 || to >= nLevels) return false;
+            final ImpUtils.CropMetadata tag = effectiveTag();
+            final double[] ff = (tag != null) ? tag.downsampling()
+                    : getDownsamplingFactors(-1, fromCombo.getSelectedIndex());
+            final double[] ft = getDownsamplingFactors(-1, to);
+            for (int d = 0; d < 3; d++)
+                if (ff[d] / ft[d] < 1) return true;
+            return false;
+        }
+
+        boolean show() {
+            final boolean ok = JOptionPane.showConfirmDialog(getGuiUtils().getParent(), panel, title,
+                    JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) == JOptionPane.OK_OPTION;
+            // Keep the location with the image, so that it is also known to other actions (and saved to file)
+            final ImpUtils.CropMetadata copied = (ok && tagged == null) ? effectiveTag() : null;
+            if (copied != null) ImpUtils.setCropMetadata(imp, copied.voxelMin(), copied.channel(), copied.frame(),
+                    copied.level(), copied.downsampling());
+            return ok;
+        }
+
+        ImpUtils.CropMetadata from() {
+            final ImpUtils.CropMetadata tag = effectiveTag();
+            if (tag != null) return tag;
+            final int l = fromCombo.getSelectedIndex();
+            return ImpUtils.CropMetadata.ofLevel(l, getDownsamplingFactors(-1, l));
+        }
+
+        /** @return the target level, or -1 for all levels */
+        int toLevel() {
+            final int l = toCombo.getSelectedIndex();
+            return (l >= nLevels) ? -1 : l;
+        }
+
+        boolean intensity() {
+            return INTENSITY.equals(kindCombo.getSelectedItem());
+        }
+
+        ImgUtils.LabelReduction reduction() {
+            return NON_ZERO.equals(ruleCombo.getSelectedItem()) ? ImgUtils.LabelReduction.FOREGROUND
+                    : ImgUtils.LabelReduction.MAJORITY;
+        }
+    }
+
+    /**
      * Adds the entries common to the scene-control "Options" menu of Bvv/Bdv: navigation, restore view
      * (display settings) and help. Viewer-specific entries should be added to the menu beforehand
      */
     protected void addSharedSceneOptions(final JPopupMenu menu, final Actions actions) {
         GuiUtils.MenuItems.addSeparator(menu, "Navigation:");
         menu.add(new JMenuItem(actions.goToAction()));
-        if (snt == null) { // SNT-linked viewers have this in SNT's UI
-            GuiUtils.MenuItems.addSeparator(menu, "Extract Subvolume:");
-            menu.add(new JMenuItem(actions.materializeRegionAction()));
-        }
         GuiUtils.MenuItems.addSeparator(menu, "Restore View:");
         menu.add(new JMenuItem(actions.loadSettingsAction()));
         menu.add(new JMenuItem(actions.saveSettingsAction()));
@@ -4256,7 +4912,7 @@ public abstract class AbstractBigViewer {
             double nearestOverallDistSq = Double.MAX_VALUE;
             Path nearestIsolated = null;
             double nearestIsolatedDistSq = Double.MAX_VALUE;
-            for (final Tree tree : getRenderedTrees()) {
+            for (final Tree tree : getInteractiveTrees()) {
                 final boolean inIsolatedTree = isolated && tree.getTreeID() == isolatedID;
                 for (final Path path : tree.list()) {
                     for (int i = 0; i < path.size(); i++) {
@@ -4420,7 +5076,7 @@ public abstract class AbstractBigViewer {
             final double[] a = new double[3];
             final double[] b = new double[3];
             final double[] w = new double[3];
-            for (final Tree tree : getRenderedTrees()) {
+            for (final Tree tree : getInteractiveTrees()) {
                 for (final Path path : tree.list()) {
                     if (!path.isActiveVersion() || path.size() == 0) continue;
                     Path.PathNode node = path.getNode(0);

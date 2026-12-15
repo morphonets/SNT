@@ -1466,6 +1466,9 @@ public class SNT extends MultiDThreePanes implements
 		final ImpUtils.CropMetadata meta = ImpUtils.getCropMetadata(imp);
 		if (meta == null)
 			throw new IllegalArgumentException("The image was not saved from a materialized region (no origin metadata)");
+		if (meta.level() > 0)
+			throw new IllegalArgumentException("The image is a crop of resolution level " + meta.level()
+					+ ", not of the full resolution source");
 		if (imp.getNFrames() > 1)
 			throw new IllegalArgumentException("Materialized regions are single-timepoint images");
 		final Calibration cal = getCalibration();

@@ -50,6 +50,7 @@ import ij.io.RoiDecoder;
 import ij.io.RoiEncoder;
 import ij.measure.Measurements;
 import ij.plugin.RoiEnlarger;
+import ij.plugin.frame.RoiManager;
 import ij.process.FloatPolygon;
 import ij.process.ImageProcessor;
 import ij.process.ImageStatistics;
@@ -63,6 +64,7 @@ import sc.fiji.snt.util.BoundingBox;
 import sc.fiji.snt.util.BigDataUtils;
 import sc.fiji.snt.util.PointInCanvas;
 import sc.fiji.snt.util.IOUtils;
+import sc.fiji.snt.util.ImpUtils;
 import sc.fiji.snt.util.PointInImage;
 
 /**
@@ -579,15 +581,13 @@ public class RoiConverter {
 	 */
 	public static List<Roi> getZplaneROIs(final Overlay overlay, final int zSlice) {
 		final List<Roi> rois = new ArrayList<>();
-		final Iterator<Roi> it = overlay.iterator();
-		while (it.hasNext()) {
-			final Roi roi = it.next();
-			// see #setPosition: In IJ1 ROIs w/ position 0 are associated with all slices of a stack
-			if ((roi.hasHyperStackPosition() && roi.getZPosition() == zSlice) || roi.getPosition() == zSlice
-					|| roi.getPosition() == 0) {
-				rois.add(roi);
-			}
-		}
+        for (final Roi roi : overlay) {
+            // see #setPosition: In IJ1 ROIs w/ position 0 are associated with all slices of a stack
+            if ((roi.hasHyperStackPosition() && roi.getZPosition() == zSlice) || roi.getPosition() == zSlice
+                    || roi.getPosition() == 0) {
+                rois.add(roi);
+            }
+        }
 		return rois;
 	}
 
@@ -604,14 +604,12 @@ public class RoiConverter {
 	 */
 	public static List<Roi> getROIs(final Overlay overlay, final int channel, final int zSlice, final int tFrame) {
 		final List<Roi> rois = new ArrayList<>();
-		final Iterator<Roi> it = overlay.iterator();
-		while (it.hasNext()) {
-			final Roi roi = it.next();
-			if (roi.hasHyperStackPosition() && roi.getCPosition() == channel && roi.getZPosition() == zSlice
-					&& roi.getTPosition() == tFrame) {
-				rois.add(roi);
-			}
-		}
+        for (final Roi roi : overlay) {
+            if (roi.hasHyperStackPosition() && roi.getCPosition() == channel && roi.getZPosition() == zSlice
+                    && roi.getTPosition() == tFrame) {
+                rois.add(roi);
+            }
+        }
 		return rois;
 	}
 
@@ -632,14 +630,15 @@ public class RoiConverter {
 	}
 
 	/**
-	 * Maps a 2D ROI from the pixel grid of one resolution level of a pyramidal
-	 * dataset to the pixel grid of another level. Pixel coordinates are related
-	 * through world space, so level spacing and origin (e.g., the half-voxel shift
-	 * of downsampled N5/OME-Zarr levels) are both taken into account:
-	 * {@code q = (p * spacing_from + origin_from - origin_to) / spacing_to}.
-	 * Only x and y are considered. The ROI position (C,Z,T), if assigned, is
-	 * copied as is. Coordinates are kept in double precision, and the type of the
-	 * ROI is preserved. Text, image and arrow ROIs are not supported.
+	 * Maps a ROI from the pixel grid of one resolution level of a pyramidal dataset to the pixel grid of another.
+	 * ROI coordinates are pixel edges (pixel {@code i} spans {@code [i, i+1]}) and levels are related through world
+	 * space, so level spacing and origin (e.g., the half-voxel shift of downsampled N5/OME-Zarr levels) are both
+	 * taken into account:
+	 * {@code q = ((p - 0.5) * spacing_from + origin_from - origin_to) / spacing_to + 0.5}. A ROI that
+	 * encloses a block of voxels of a fine level thus encloses the matching voxels of a coarser one, and vice versa.
+	 * The Z position of the ROI (see {@link Roi#setPosition(int, int, int)}), if assigned, is mapped between levels
+	 * (through the center of the slice), and the C and T positions are copied as is. Coordinates are kept in double
+	 * precision, and the type of the ROI is preserved. Text, image and arrow ROIs are not supported.
 	 *
 	 * @param roi  the ROI, defined on the grid of {@code from}. Not modified
 	 * @param from the level the ROI is defined on
@@ -651,32 +650,68 @@ public class RoiConverter {
 	public static Roi scale(final Roi roi, final BigDataUtils.LevelInfo from, final BigDataUtils.LevelInfo to) {
 		if (roi == null)
 			return null;
+		final double[] a = new double[3];
+		final double[] b = new double[3];
+		for (int d = 0; d < 3; d++) {
+			final double sf = from.spacing()[d];
+			final double st = to.spacing()[d];
+			if (sf <= 0 || st <= 0) {
+				if (d < 2) throw new IllegalArgumentException("Invalid level spacing");
+				a[d] = 1; // No usable Z spacing: the position is copied as is
+				continue;
+			}
+			a[d] = sf / st;
+			b[d] = (from.origin()[d] - to.origin()[d]) / st + 0.5 * (1 - a[d]);
+		}
+		return transform(roi, a, b);
+	}
+
+	/**
+	 * As {@link #scale(Roi, BigDataUtils.LevelInfo, BigDataUtils.LevelInfo)}, for images read from the same source
+	 * and described by their metadata (see {@link ImpUtils#getCropMetadata(ImagePlus)}), i.e., the resolution level
+	 * they were read from and the position of their first voxel in the grid of that level. Levels are assumed to
+	 * be block-aligned (the usual half-voxel origin shift of downsampled levels). Use
+	 * {@link ImpUtils.CropMetadata#ofLevel(int, double[])} to describe the whole volume at a level.
+	 *
+	 * @param roi  the ROI, defined on the grid of {@code from}. Not modified
+	 * @param from the grid the ROI is defined on
+	 * @param to   the grid the ROI is mapped to
+	 * @return a new ROI on the grid of {@code to}, or null if {@code roi} is null
+	 * @throws IllegalArgumentException if the type of ROI is not supported, or a downsampling factor is invalid
+	 */
+	public static Roi scale(final Roi roi, final ImpUtils.CropMetadata from, final ImpUtils.CropMetadata to) {
+		if (roi == null)
+			return null;
+		final double[][] ab = from.mappingTo(to);
+		return transform(roi, ab[0], ab[1]);
+	}
+
+	// Maps the ROI through q = a * p + b (per axis, in pixel-edge coordinates), including its Z position
+	private static Roi transform(final Roi roi, final double[] a, final double[] b) {
 		if (roi instanceof TextRoi || roi instanceof ImageRoi || roi instanceof Arrow)
 			throw new IllegalArgumentException("Unsupported ROI type: " + roi.getClass().getSimpleName());
-		if (from.spacing()[0] <= 0 || from.spacing()[1] <= 0 || to.spacing()[0] <= 0 || to.spacing()[1] <= 0)
-			throw new IllegalArgumentException("Invalid level spacing");
-		final double sx = from.spacing()[0] / to.spacing()[0];
-		final double sy = from.spacing()[1] / to.spacing()[1];
-		final double dx = (from.origin()[0] - to.origin()[0]) / to.spacing()[0];
-		final double dy = (from.origin()[1] - to.origin()[1]) / to.spacing()[1];
-		if (sx == 1 && sy == 1 && dx == 0 && dy == 0)
+		final double sx = a[0];
+		final double sy = a[1];
+		final double dx = b[0];
+		final double dy = b[1];
+		if (sx == 1 && sy == 1 && dx == 0 && dy == 0 && a[2] == 1 && b[2] == 0)
 			return (Roi) roi.clone();
 
 		final Roi out;
 		if (roi instanceof final ShapeRoi sr) {
 			// Shape coordinates are relative to the bounds of the ROI
-			final Rectangle b = sr.getBounds();
+			final Rectangle bounds = sr.getBounds();
 			final AffineTransform at = new AffineTransform(sx, 0, 0, sy, dx, dy);
-			at.translate(b.x, b.y);
+			at.translate(bounds.x, bounds.y);
 			out = new ShapeRoi(at.createTransformedShape(sr.getShape()));
 		} else {
 			switch (roi.getType()) {
 			case Roi.RECTANGLE, Roi.OVAL -> {
-				final Rectangle2D.Double b = roi.getFloatBounds();
-				final double x = b.x * sx + dx;
-				final double y = b.y * sy + dy;
-				final double w = b.width * sx;
-				final double h = b.height * sy;
+				final Rectangle2D.Double bounds = roi.getFloatBounds();
+				final double x = bounds.x * sx + dx;
+				final double y = bounds.y * sy + dy;
+				final double w = bounds.width * sx;
+				final double h = bounds.height * sy;
 				out = (roi.getType() == Roi.OVAL) ? new OvalRoi(x, y, w, h) : new Roi(x, y, w, h);
 				if (roi.getType() == Roi.RECTANGLE)
 					out.setCornerDiameter((int) Math.round(roi.getCornerDiameter() * 0.5 * (sx + sy)));
@@ -706,11 +741,18 @@ public class RoiConverter {
 			}
 		}
 		out.copyAttributes(roi);
-		if (roi.hasHyperStackPosition())
-			out.setPosition(roi.getCPosition(), roi.getZPosition(), roi.getTPosition());
-		else if (roi.getPosition() > 0)
-			out.setPosition(roi.getPosition());
+		if (roi.hasHyperStackPosition()) {
+			final int z = roi.getZPosition();
+			out.setPosition(roi.getCPosition(), (z > 0) ? scaleSlice(z, a[2], b[2]) : 0, roi.getTPosition());
+		} else if (roi.getPosition() > 0) {
+			out.setPosition(scaleSlice(roi.getPosition(), a[2], b[2]));
+		}
 		return out;
+	}
+
+	// Slices (1-based) are mapped through their center
+	private static int scaleSlice(final int slice, final double a, final double b) {
+		return Math.max(1, (int) Math.floor(a * (slice - 0.5) + b) + 1);
 	}
 
 	public static Roi combine(final List<Roi> rois) {
@@ -901,6 +943,59 @@ public class RoiConverter {
 			}
 		}
 		return centroids;
+	}
+
+	/**
+	 * Gets the ROIs selected in the ROI Manager (all of them if none is selected),
+	 * or the ROI of the specified image if the manager is empty or not open.
+	 *
+	 * @param fallback the image whose ROI is used when the manager has none. Can be null
+	 * @return the ROIs found (empty if none)
+	 */
+	public static List<Roi> getSelectedRois(final ImagePlus fallback) {
+		final RoiManager rm = RoiManager.getInstance();
+		final List<Roi> rois = new ArrayList<>();
+		if (rm != null) Collections.addAll(rois, rm.getSelectedRoisAsArray());
+		if (rois.isEmpty() && fallback != null && fallback.getRoi() != null)
+			rois.add(fallback.getRoi());
+		return rois;
+	}
+
+	/**
+	 * Adds ROIs to the ROI Manager, opening it if needed.
+	 *
+	 * @param rois the ROIs to be added
+	 */
+	public static void addToRoiManager(final Collection<Roi> rois) {
+		RoiManager rm = RoiManager.getInstance2();
+		if (rm == null) rm = new RoiManager();
+		for (final Roi roi : rois) rm.addRoi(roi);
+	}
+
+	/**
+	 * Maps several ROIs between pixel grids, see
+	 * {@link #scale(Roi, ImpUtils.CropMetadata, ImpUtils.CropMetadata)}. ROIs of
+	 * unsupported type are skipped (and logged).
+	 *
+	 * @param rois   the ROIs to be mapped
+	 * @param from   the grid the ROIs are defined on
+	 * @param to     the target grid
+	 * @param suffix text appended to the name of each mapped ROI (e.g., " (level 2)"). Can be null
+	 * @return the mapped ROIs. Its size is smaller than that of {@code rois} if any was skipped
+	 */
+	public static List<Roi> scale(final Collection<Roi> rois, final ImpUtils.CropMetadata from,
+			final ImpUtils.CropMetadata to, final String suffix) {
+		final List<Roi> scaled = new ArrayList<>(rois.size());
+		for (final Roi roi : rois) {
+			try {
+				final Roi s = scale(roi, from, to);
+				s.setName(((roi.getName() == null) ? "ROI" : roi.getName()) + ((suffix == null) ? "" : suffix));
+				scaled.add(s);
+			} catch (final IllegalArgumentException ex) {
+				SNTUtils.log("Skipped ROI '" + roi.getName() + "': " + ex.getMessage());
+			}
+		}
+		return scaled;
 	}
 
 	public static boolean saveRoisToZip(final List<Roi> rois, final File file) {
