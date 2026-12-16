@@ -629,6 +629,15 @@ public class Bdv extends AbstractBigViewer {
     }
 
     @Override
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    protected void addSceneSource(final bdv.viewer.Source<?> source, final double min, final double max) {
+        if (bdvHandle == null) throw new IllegalStateException("The viewer is not open");
+        final BdvStackSource<?> added = BdvFunctions.show((bdv.viewer.Source) source, 1,
+                BdvOptions.options().addTo(bdvHandle));
+        added.setDisplayRange(min, max);
+    }
+
+    @Override
     protected bdv.viewer.ConverterSetups getConverterSetups() {
         return (bdvHandle == null) ? null : bdvHandle.getConverterSetups();
     }

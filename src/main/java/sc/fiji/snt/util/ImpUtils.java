@@ -1357,12 +1357,28 @@ public class ImpUtils {
      * @throws IllegalArgumentException if the image is not supported
      */
     public static long rescaledImageBytes(final ImagePlus imp, final CropMetadata from, final CropMetadata to) {
+        return rescaledImageBytes(imp, from, to, null);
+    }
+
+    /**
+     * As {@link #rescaledImageBytes(ImagePlus, CropMetadata, CropMetadata)}, for a region of the target grid
+     *
+     * @param imp    the image to be mapped
+     * @param from   the grid of {@code imp}
+     * @param to     the grid to map to
+     * @param target the region of the result, in voxel indices of the grid described by {@code to} (relative to its
+     *               {@link CropMetadata#voxelMin()}). Null for the whole footprint of {@code imp}
+     * @return the memory needed for the result, in bytes
+     * @throws IllegalArgumentException if the image is not supported
+     */
+    public static long rescaledImageBytes(final ImagePlus imp, final CropMetadata from, final CropMetadata to,
+            final net.imglib2.Interval target) {
         checkImage(imp);
         final double[][] ab = from.mappingTo(to);
         final net.imglib2.FinalInterval source = new net.imglib2.FinalInterval(new long[3],
                 new long[] { imp.getWidth() - 1, imp.getHeight() - 1, imp.getNSlices() - 1 });
-        return net.imglib2.util.Intervals.numElements(ImgUtils.mapFootprint(source, ab[0], ab[1]))
-                * (imp.getBitDepth() / 8);
+        final net.imglib2.Interval region = (target != null) ? target : ImgUtils.mapFootprint(source, ab[0], ab[1]);
+        return net.imglib2.util.Intervals.numElements(region) * (imp.getBitDepth() / 8);
     }
 
     /**
@@ -1384,10 +1400,29 @@ public class ImpUtils {
      */
     public static ImagePlus rescaleLabels(final ImagePlus labels, final CropMetadata from, final CropMetadata to,
             final ImgUtils.LabelReduction reduction) {
+        return rescaleLabels(labels, from, to, reduction, null);
+    }
+
+    /**
+     * As {@link #rescaleLabels(ImagePlus, CropMetadata, CropMetadata, ImgUtils.LabelReduction)}, computing only a
+     * region of the result (e.g., the window needed at full resolution, instead of the whole footprint)
+     *
+     * @param labels    the image, with integer labels. Single channel and timepoint
+     * @param from      the grid of {@code labels}
+     * @param to        the grid to map to
+     * @param reduction the rule used when a voxel of the result covers several voxels of {@code labels}
+     * @param target    the region of the result, in voxel indices of the grid described by {@code to} (relative to
+     *                  its {@link CropMetadata#voxelMin()}). Voxels outside the footprint of {@code labels} are 0.
+     *                  Null for the whole footprint
+     * @return the new image, holding the position of the region in its metadata
+     * @throws IllegalArgumentException if the image is not supported or the grids are invalid
+     */
+    public static ImagePlus rescaleLabels(final ImagePlus labels, final CropMetadata from, final CropMetadata to,
+            final ImgUtils.LabelReduction reduction, final net.imglib2.Interval target) {
         checkImage(labels);
         if (!isIntegerValued(labels))
             throw new IllegalArgumentException("The image has non-integer values: scale it as an intensity image");
-        return rescale(labels, from, to, reduction);
+        return rescale(labels, from, to, reduction, target);
     }
 
     /**
@@ -1403,17 +1438,104 @@ public class ImpUtils {
      * @throws IllegalArgumentException if the image is not supported or the grids are invalid
      */
     public static ImagePlus rescaleIntensity(final ImagePlus imp, final CropMetadata from, final CropMetadata to) {
-        checkImage(imp);
-        return rescale(imp, from, to, null);
+        return rescaleIntensity(imp, from, to, null);
     }
 
-    // A null reduction maps intensities
+    /**
+     * As {@link #rescaleIntensity(ImagePlus, CropMetadata, CropMetadata)}, computing only a region of the result
+     *
+     * @param imp    the image. Single channel and timepoint
+     * @param from   the grid of {@code imp}
+     * @param to     the grid to map to
+     * @param target the region of the result, in voxel indices of the grid described by {@code to} (relative to its
+     *               {@link CropMetadata#voxelMin()}). Null for the whole footprint
+     * @return the new image, holding the position of the region in its metadata
+     * @throws IllegalArgumentException if the image is not supported or the grids are invalid
+     */
+    public static ImagePlus rescaleIntensity(final ImagePlus imp, final CropMetadata from, final CropMetadata to,
+            final net.imglib2.Interval target) {
+        checkImage(imp);
+        return rescale(imp, from, to, null, target);
+    }
+
+    /**
+     * A lazily computed result of mapping an image between grids, see
+     * {@link #rescaleLabelsView(ImagePlus, CropMetadata, CropMetadata, ImgUtils.LabelReduction,
+     * net.imglib2.Interval)}
+     *
+     * @param view the pixels (zero-min). Voxel 0 is the first voxel of the region, i.e., {@code tag.voxelMin()}
+     * @param tag  the grid of {@code view}: the level and the position of its first voxel in the grid of the level
+     * @param <T>  the pixel type
+     */
+    public record ScaledView<T extends RealType<T> & NativeType<T>>(Img<T> view, CropMetadata tag) {
+    }
+
+    /**
+     * As {@link #rescaleLabels(ImagePlus, CropMetadata, CropMetadata, ImgUtils.LabelReduction,
+     * net.imglib2.Interval)}, but nothing is computed (or allocated) until voxels are read: the result is a cell
+     * image whose cells are computed on demand and cached (see
+     * {@link ImgUtils#rescaleLabelsView(RandomAccessibleInterval, double[], double[], net.imglib2.Interval,
+     * ImgUtils.LabelReduction)}). For results that may not fit in memory
+     *
+     * @param labels    the image, with integer labels. Single channel and timepoint
+     * @param from      the grid of {@code labels}
+     * @param to        the grid to map to
+     * @param reduction the rule used when a voxel of the result covers several voxels of {@code labels}
+     * @param target    the region of the result, in voxel indices of the grid described by {@code to}. Null for the
+     *                  whole footprint
+     * @return the view and its metadata
+     * @throws IllegalArgumentException if the image is not supported or the grids are invalid
+     */
     @SuppressWarnings({ "unchecked", "rawtypes" })
-    private static ImagePlus rescale(final ImagePlus imp, final CropMetadata from, final CropMetadata to,
-            final ImgUtils.LabelReduction reduction) {
+    public static ScaledView<?> rescaleLabelsView(final ImagePlus labels, final CropMetadata from,
+            final CropMetadata to, final ImgUtils.LabelReduction reduction, final net.imglib2.Interval target) {
+        checkImage(labels);
+        if (!isIntegerValued(labels))
+            throw new IllegalArgumentException("The image has non-integer values: scale it as an intensity image");
+        final double[][] ab = from.mappingTo(to);
+        final RandomAccessibleInterval rai = ImgUtils.getCtSlice3d(labels, 1, 1);
+        final net.imglib2.Interval region = (target != null) ? target : ImgUtils.mapFootprint(rai, ab[0], ab[1]);
+        return new ScaledView(ImgUtils.rescaleLabelsView(rai, ab[0], ab[1], region, reduction),
+                viewTag(region, from, to));
+    }
+
+    /**
+     * As {@link #rescaleLabelsView(ImagePlus, CropMetadata, CropMetadata, ImgUtils.LabelReduction,
+     * net.imglib2.Interval)}, for an image of intensity values
+     *
+     * @param imp    the image. Single channel and timepoint
+     * @param from   the grid of {@code imp}
+     * @param to     the grid to map to
+     * @param target the region of the result, in voxel indices of the grid described by {@code to}. Null for the
+     *               whole footprint
+     * @return the view and its metadata
+     * @throws IllegalArgumentException if the image is not supported or the grids are invalid
+     */
+    @SuppressWarnings({ "unchecked", "rawtypes" })
+    public static ScaledView<?> rescaleIntensityView(final ImagePlus imp, final CropMetadata from,
+            final CropMetadata to, final net.imglib2.Interval target) {
+        checkImage(imp);
         final double[][] ab = from.mappingTo(to);
         final RandomAccessibleInterval rai = ImgUtils.getCtSlice3d(imp, 1, 1);
-        final net.imglib2.FinalInterval target = ImgUtils.mapFootprint(rai, ab[0], ab[1]);
+        final net.imglib2.Interval region = (target != null) ? target : ImgUtils.mapFootprint(rai, ab[0], ab[1]);
+        return new ScaledView(ImgUtils.rescaleIntensityView(rai, ab[0], ab[1], region), viewTag(region, from, to));
+    }
+
+    private static CropMetadata viewTag(final net.imglib2.Interval region, final CropMetadata from,
+            final CropMetadata to) {
+        final long[] min = new long[3];
+        for (int d = 0; d < 3; d++)
+            min[d] = region.min(d) + to.voxelMin()[d];
+        return new CropMetadata(min, from.channel(), from.frame(), to.level(), to.downsampling().clone());
+    }
+
+    // A null reduction maps intensities. A null target is the footprint of the image
+    @SuppressWarnings({ "unchecked", "rawtypes" })
+    private static ImagePlus rescale(final ImagePlus imp, final CropMetadata from, final CropMetadata to,
+            final ImgUtils.LabelReduction reduction, final net.imglib2.Interval box) {
+        final double[][] ab = from.mappingTo(to);
+        final RandomAccessibleInterval rai = ImgUtils.getCtSlice3d(imp, 1, 1);
+        final net.imglib2.Interval target = (box != null) ? box : ImgUtils.mapFootprint(rai, ab[0], ab[1]);
         final net.imglib2.img.Img scaled = (reduction == null) ? ImgUtils.rescaleIntensity(rai, ab[0], ab[1], target)
                 : ImgUtils.rescaleLabels(rai, ab[0], ab[1], target, reduction);
         final String title = imp.getTitle() + " (level " + to.level() + ")";

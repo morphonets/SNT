@@ -948,6 +948,81 @@ public class ImgUtils {
         return out;
     }
 
+    private static final int VIEW_CELL_SIZE = 64;
+
+    /**
+     * Lazy version of {@link #rescaleLabels(RandomAccessibleInterval, double[], double[], Interval, LabelReduction)}:
+     * nothing is computed until voxels are read, cell by cell (and cached, so that cells no longer in use can be
+     * released). Every cell is computed by the eager method, so that the values are the same. Suited to targets that
+     * do not fit in memory (e.g., to display them or to read sub-regions), as long as {@code labels} is in memory or
+     * itself lazy.
+     *
+     * @param labels    the source (3D), with integer labels
+     * @param a         per-axis (x, y, z) scale of the mapping
+     * @param b         per-axis (x, y, z) offset of the mapping
+     * @param target    the region of the target grid, in voxel indices
+     * @param reduction the rule used when a voxel of the target covers several voxels of the source
+     * @param <T>       the pixel type
+     * @return a cell image of the target region (zero-min: voxel 0 is {@code target}'s minimum), of the same type as
+     *         {@code labels}
+     * @throws IllegalArgumentException if the inputs are not 3D or the scale of the mapping is invalid
+     */
+    public static <T extends RealType<T> & NativeType<T>> Img<T> rescaleLabelsView(
+            final RandomAccessibleInterval<T> labels, final double[] a, final double[] b, final Interval target,
+            final LabelReduction reduction) {
+        if (labels.numDimensions() != 3 || target.numDimensions() != 3 || a.length != 3 || b.length != 3)
+            throw new IllegalArgumentException("Only 3D images are supported");
+        checkScale(a);
+        return lazyRescaled(labels.getType(), target, block -> rescaleLabels(labels, a, b, block, reduction));
+    }
+
+    /**
+     * Lazy version of {@link #rescaleIntensity(RandomAccessibleInterval, double[], double[], Interval)}, see
+     * {@link #rescaleLabelsView(RandomAccessibleInterval, double[], double[], Interval, LabelReduction)}
+     *
+     * @param img    the source (3D)
+     * @param a      per-axis (x, y, z) scale of the mapping
+     * @param b      per-axis (x, y, z) offset of the mapping
+     * @param target the region of the target grid, in voxel indices
+     * @param <T>    the pixel type
+     * @return a cell image of the target region (zero-min: voxel 0 is {@code target}'s minimum), of the same type as
+     *         {@code img}
+     * @throws IllegalArgumentException if the inputs are not 3D or the scale of the mapping is invalid
+     */
+    public static <T extends RealType<T> & NativeType<T>> Img<T> rescaleIntensityView(
+            final RandomAccessibleInterval<T> img, final double[] a, final double[] b, final Interval target) {
+        if (img.numDimensions() != 3 || target.numDimensions() != 3 || a.length != 3 || b.length != 3)
+            throw new IllegalArgumentException("Only 3D images are supported");
+        checkScale(a);
+        return lazyRescaled(img.getType(), target, block -> rescaleIntensity(img, a, b, block));
+    }
+
+    @SuppressWarnings({ "unchecked", "rawtypes" })
+    private static <T extends RealType<T> & NativeType<T>> Img<T> lazyRescaled(final T type, final Interval target,
+            final java.util.function.Function<Interval, Img<T>> compute) {
+        final long[] dims = Intervals.dimensionsAsLongArray(target);
+        final int[] cellDims = new int[3];
+        for (int d = 0; d < 3; d++)
+            cellDims[d] = (int) Math.max(1, Math.min(VIEW_CELL_SIZE, dims[d]));
+        final long[] offset = target.minAsLongArray();
+        final net.imglib2.cache.img.CellLoader<T> loader = cell -> {
+            final long[] min = new long[3];
+            final long[] max = new long[3];
+            for (int d = 0; d < 3; d++) {
+                min[d] = offset[d] + cell.min(d);
+                max[d] = offset[d] + cell.max(d);
+            }
+            final Img<T> block = compute.apply(new FinalInterval(min, max));
+            LoopBuilder.setImages(cell, Views.translate(block, cell.minAsLongArray()))
+                    .forEachPixel((out, in) -> out.set(in));
+        };
+        final net.imglib2.cache.img.ReadOnlyCachedCellImgOptions opts = net.imglib2.cache.img.ReadOnlyCachedCellImgOptions
+                .options().cellDimensions(cellDims)
+                .cacheType(net.imglib2.cache.img.optional.CacheOptions.CacheType.SOFTREF);
+        return (Img<T>) new net.imglib2.cache.img.ReadOnlyCachedCellImgFactory(opts).create(dims,
+                type.createVariable(), loader);
+    }
+
     // The most frequent value of buf[0, n) (the smallest one if there is a tie)
     private static long reduceLabels(final long[] buf, final int n, final boolean ignoreZero) {
         Arrays.sort(buf, 0, n);
@@ -2971,6 +3046,25 @@ public class ImgUtils {
         }
         final CalibratedAxis axis = img.axis(0);
         return axis != null ? axis.unit() : null;
+    }
+
+    /**
+     * Lazy 16-bit view of a label image whose IDs may not fit in 16 bits: 0 stays background and any other ID
+     * {@code n} becomes {@code 1 + (n - 1) % 65535}, i.e., IDs up to 65535 are kept and larger ones wrap around
+     * (so that they remain foreground). Not a copy. Intended for display (e.g., BVV renders unsigned 8 and 16-bit
+     * data only). NaN and negative values are background
+     *
+     * @param labels the label image, with integer values
+     * @return the view
+     */
+    @SuppressWarnings({ "unchecked", "rawtypes" })
+    public static RandomAccessibleInterval<UnsignedShortType> labelsToUnsignedShort(
+            final RandomAccessibleInterval<? extends RealType<?>> labels) {
+        return Converters.convert((RandomAccessibleInterval) labels,
+                (net.imglib2.converter.Converter<RealType<?>, UnsignedShortType>) (in, out) -> {
+                    final long id = Math.round(in.getRealDouble());
+                    out.set((id <= 0) ? 0 : (int) (1 + (id - 1) % 65535));
+                }, new UnsignedShortType());
     }
 
     /**

@@ -2349,6 +2349,18 @@ public class Bvv extends AbstractBigViewer {
     }
 
     @Override
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    protected void addSceneSource(final bdv.viewer.Source<?> source, final double min, final double max) {
+        if (bvvHandle == null) throw new IllegalStateException("The viewer is not open");
+        // Pyramid-aware (block-streaming) rendering, as for other multi-resolution sources
+        BvvUtils.preferMultiResolutionIfSafe(source, 0);
+        final BvvStackSource<?> added = BvvFunctions.show((bdv.viewer.Source) source, 1,
+                bvv.vistools.Bvv.options().addTo(bvvHandle));
+        added.setDisplayRange(min, max);
+        multiSources.add(new BvvMultiSource(added));
+    }
+
+    @Override
     protected bdv.viewer.ConverterSetups getConverterSetups() {
         final VolumeViewerPanel p = getViewerPanel();
         return (p == null) ? null : p.getConverterSetups();

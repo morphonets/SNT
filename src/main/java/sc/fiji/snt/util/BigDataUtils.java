@@ -379,6 +379,152 @@ public class BigDataUtils {
     }
 
     /**
+     * A source of an image extracted from (a resolution level of) another source, e.g., labels computed on a coarse
+     * crop, that has the same resolution levels as that source. The levels other than the native one of the image
+     * are computed on demand (see {@link ImpUtils#rescaleLabelsView}), so that no pyramid, nor a full-size copy of
+     * the image, is ever stored. The source can be added to a viewer like any other.
+     *
+     * @param imp       the image. Single channel and timepoint, and tagged with its position in {@code reference}
+     *                  (see {@link ImpUtils#getCropMetadata(ij.ImagePlus)}). 8 and 16-bit images are used as they
+     *                  are. Other images (32-bit) are converted lazily to 16 bits, as BVV renders unsigned 8 and
+     *                  16-bit data only: label IDs wrap around above 65535 (see
+     *                  {@link ImgUtils#labelsToUnsignedShort}) and intensities are rescaled from their range to
+     *                  0-65535 (NaN becomes 0)
+     * @param reference the source {@code imp} was extracted from (it defines the levels and the position in the scene)
+     * @param timepoint the (0-based) timepoint of {@code reference} used to read the transforms of its levels
+     * @param labels    true if the image holds labels (never interpolated), false for intensities
+     * @param reduction the rule used for labels at levels coarser than the image
+     * @return the source. Its name is the title of the image
+     * @throws IllegalArgumentException if the image is not tagged, is not supported, or does not seem to come from
+     *                                  {@code reference}
+     */
+    @SuppressWarnings({ "unchecked", "rawtypes" })
+    public static bdv.viewer.Source<?> lazyLevelsSource(final ij.ImagePlus imp, final bdv.viewer.Source<?> reference,
+            final int timepoint, final boolean labels, final ImgUtils.LabelReduction reduction) {
+        final ImpUtils.CropMetadata tag = ImpUtils.getCropMetadata(imp);
+        if (tag == null) throw new IllegalArgumentException("The image has no region metadata");
+        if (imp.getNChannels() > 1 || imp.getNFrames() > 1 || imp.getBitDepth() == 24)
+            throw new IllegalArgumentException("Only single-channel, single-timepoint, grayscale images are supported");
+        if (labels && !ImpUtils.isIntegerValued(imp))
+            throw new IllegalArgumentException("The image has non-integer values: it cannot hold labels");
+        RandomAccessibleInterval base = ImgUtils.getCtSlice3d(imp, 1, 1);
+        if (imp.getBitDepth() != 8 && imp.getBitDepth() != 16) {
+            if (labels) {
+                base = ImgUtils.labelsToUnsignedShort(base);
+            } else {
+                final ij.process.StackStatistics stats = new ij.process.StackStatistics(imp);
+                base = ImgUtils.toUnsignedShortIfFloat(base, stats.min,
+                        (stats.max > stats.min) ? stats.max : stats.min + 1);
+            }
+        }
+        return lazyLevels(base, tag, reference, timepoint, labels, reduction, imp.getTitle());
+    }
+
+    @SuppressWarnings({ "unchecked", "rawtypes" })
+    private static <T extends net.imglib2.type.numeric.RealType<T> & net.imglib2.type.NativeType<T>> bdv.viewer.Source<T> lazyLevels(
+            final RandomAccessibleInterval<T> base, final ImpUtils.CropMetadata tag, final bdv.viewer.Source<?> reference,
+            final int timepoint, final boolean labels, final ImgUtils.LabelReduction reduction, final String name) {
+        final int n = reference.getNumMipmapLevels();
+        if (tag.level() >= n)
+            throw new IllegalArgumentException("The image comes from level " + tag.level() + ", but the source has "
+                    + n + " level(s)");
+        final double[] scale0 = transformScale(reference, timepoint, 0);
+        final List<RandomAccessibleInterval<T>> levels = new ArrayList<>();
+        final List<AffineTransform3D> transforms = new ArrayList<>();
+        for (int l = 0; l < n; l++) {
+            final double[] scale = transformScale(reference, timepoint, l);
+            final double[] factors = new double[3];
+            for (int d = 0; d < 3; d++)
+                factors[d] = scale[d] / scale0[d];
+            if (l == tag.level()) {
+                for (int d = 0; d < 3; d++)
+                    if (Math.abs(factors[d] - tag.downsampling()[d]) > 1e-3 * factors[d])
+                        throw new IllegalArgumentException("The image does not seem to come from the source "
+                                + "(its resolution level differs)");
+            }
+            final ImpUtils.CropMetadata to = ImpUtils.CropMetadata.ofLevel(l, factors);
+            final double[][] ab = tag.mappingTo(to);
+            final net.imglib2.FinalInterval target = ImgUtils.mapFootprint(base, ab[0], ab[1]);
+            levels.add(labels ? ImgUtils.rescaleLabelsView(base, ab[0], ab[1], target, reduction)
+                    : ImgUtils.rescaleIntensityView(base, ab[0], ab[1], target));
+            // Levels are zero-min: voxel 0 is the first voxel of the footprint
+            final AffineTransform3D t = new AffineTransform3D();
+            reference.getSourceTransform(timepoint, l, t);
+            t.concatenate(new net.imglib2.realtransform.Translation3D(target.min(0), target.min(1), target.min(2)));
+            transforms.add(t);
+        }
+        return new LazyLevelsSource<>(levels, transforms, base.getType().createVariable(),
+                reference.getVoxelDimensions(), name, labels);
+    }
+
+    /** Source whose levels are given (typically lazy) images, each with its own transform */
+    private static final class LazyLevelsSource<T extends net.imglib2.type.numeric.NumericType<T>>
+            implements bdv.viewer.Source<T> {
+        private final List<RandomAccessibleInterval<T>> levels;
+        private final List<AffineTransform3D> transforms;
+        private final T type;
+        private final VoxelDimensions voxelDimensions;
+        private final String name;
+        private final boolean labels;
+
+        LazyLevelsSource(final List<RandomAccessibleInterval<T>> levels, final List<AffineTransform3D> transforms,
+                final T type, final VoxelDimensions voxelDimensions, final String name, final boolean labels) {
+            this.levels = levels;
+            this.transforms = transforms;
+            this.type = type;
+            this.voxelDimensions = voxelDimensions;
+            this.name = name;
+            this.labels = labels;
+        }
+
+        @Override
+        public boolean isPresent(final int t) {
+            return true;
+        }
+
+        @Override
+        public RandomAccessibleInterval<T> getSource(final int t, final int level) {
+            return levels.get(level);
+        }
+
+        @Override
+        public net.imglib2.RealRandomAccessible<T> getInterpolatedSource(final int t, final int level,
+                final bdv.viewer.Interpolation method) {
+            final net.imglib2.RandomAccessible<T> extended = Views.extendZero(levels.get(level));
+            return (method == bdv.viewer.Interpolation.NLINEAR && !labels)
+                    ? Views.interpolate(extended,
+                            new net.imglib2.interpolation.randomaccess.ClampingNLinearInterpolatorFactory<>())
+                    : Views.interpolate(extended,
+                            new net.imglib2.interpolation.randomaccess.NearestNeighborInterpolatorFactory<>());
+        }
+
+        @Override
+        public void getSourceTransform(final int t, final int level, final AffineTransform3D transform) {
+            transform.set(transforms.get(level));
+        }
+
+        @Override
+        public T getType() {
+            return type;
+        }
+
+        @Override
+        public String getName() {
+            return name;
+        }
+
+        @Override
+        public VoxelDimensions getVoxelDimensions() {
+            return voxelDimensions;
+        }
+
+        @Override
+        public int getNumMipmapLevels() {
+            return levels.size();
+        }
+    }
+
+    /**
      * Scale of the transform of a resolution level of a source, per axis: the length of each column of the
      * source-to-world matrix (rotation/shear independent).
      *

@@ -654,7 +654,7 @@ public abstract class AbstractBigViewer {
         };
     }
 
-    private static final String LEVELS_CARD = "Coarse ↔ Fine Tools";
+    private static final String LEVELS_CARD = "Coarse ↔ Fine Data Exchange";
     private JComponent resolutionLevelsCard;
 
     /**
@@ -685,11 +685,13 @@ public abstract class AbstractBigViewer {
         final JPopupMenu overlayMenu = new JPopupMenu();
         overlayMenu.add(new JMenuItem(actions.overlayAction()));
         overlayMenu.add(new JMenuItem(actions.importMarkersAction()));
+        overlayMenu.add(new JMenuItem(actions.imageAsSourceAction()));
         overlayMenu.addSeparator();
         overlayMenu.add(new JMenuItem(actions.clearOverlaysAction()));
         final JButton overlay = GuiUtils.Buttons.OptionsButton("Load", IconFactory.GLYPH.LAYERS,
                 null, 1f, overlayMenu);
-        overlay.setToolTipText("<html>Bring reconstructions (display only) and markers (markers table) into the viewer");
+        overlay.setToolTipText("<html>Bring reconstructions (display only), markers (markers table) and images "
+                + "(as sources) into the viewer");
         bar.add(overlay);
         resolutionLevelsCard = bar;
         cp.addCard(LEVELS_CARD, bar, false);
@@ -2319,6 +2321,15 @@ public abstract class AbstractBigViewer {
         return Math.max(0, Math.min(level, numLevels - 1));
     }
 
+    /**
+     * Adds a source to the scene, like any other source
+     *
+     * @param source the source
+     * @param min    the lower limit of the display range
+     * @param max    the upper limit of the display range
+     */
+    protected abstract void addSceneSource(bdv.viewer.Source<?> source, double min, double max);
+
     /** Returns the viewer's per-source display settings (levels, LUTs) or {@code null} if not yet live */
     protected abstract bdv.viewer.ConverterSetups getConverterSetups();
 
@@ -2854,6 +2865,16 @@ public abstract class AbstractBigViewer {
                 @Override
                 public void actionPerformed(final ActionEvent e) {
                     materializeRegion();
+                }
+            };
+        }
+
+        /** Adds the active image to the scene as a source, see {@link #imageAsSource()} */
+        Action imageAsSourceAction() {
+            return new AbstractAction("Fiji's Active Image as Source...", IconFactory.menuIcon(IconFactory.GLYPH.IMAGE)) {
+                @Override
+                public void actionPerformed(final ActionEvent e) {
+                    imageAsSource();
                 }
             };
         }
@@ -3485,6 +3506,97 @@ public abstract class AbstractBigViewer {
         }.execute();
     }
 
+    // Open images (other than imp) of the same size that have region metadata
+    private static List<ImagePlus> taggedImagesLike(final ImagePlus imp) {
+        final List<ImagePlus> found = new ArrayList<>();
+        for (final ImagePlus other : ImpUtils.getOpenImages()) {
+            if (other == imp || ImpUtils.getCropMetadata(other) == null) continue;
+            if (other.getWidth() == imp.getWidth() && other.getHeight() == imp.getHeight()
+                    && other.getNSlices() == imp.getNSlices()) found.add(other);
+        }
+        return found;
+    }
+
+    /**
+     * Adds the active image to the scene as a source, at the position it was extracted from (see
+     * {@link ImpUtils#getCropMetadata(ImagePlus)}), and with the resolution levels of the active source. Levels other
+     * than that of the image are computed on demand (see {@link BigDataUtils#lazyLevelsSource}), so that large
+     * volumes can be inspected at full resolution without storing them. Untagged images can take the location of
+     * another open image of the same size, e.g., masks computed on a crop
+     */
+    private void imageAsSource() {
+        final GuiUtils gui = getGuiUtils();
+        final ImagePlus imp = ImpUtils.getCurrentImage();
+        if (imp == null) {
+            gui.error("Please select the image to add.", "No Image");
+            return;
+        }
+        if (imp.getNChannels() > 1 || imp.getNFrames() > 1 || imp.getBitDepth() == 24) {
+            gui.error("Only single-channel, single-timepoint, grayscale images are supported.", "Unsupported Image");
+            return;
+        }
+        if (getCurrentSource() == null) {
+            gui.error("There is no source to take the resolution levels from.", "No Source");
+            return;
+        }
+        if (ImpUtils.getCropMetadata(imp) == null) {
+            final List<ImagePlus> refs = taggedImagesLike(imp);
+            if (refs.isEmpty()) {
+                gui.error("<HTML>The image has no region metadata, and no open image of the same size has it.<br>"
+                        + "Images from Extract carry it (also when saved as TIFF).", "No Metadata");
+                return;
+            }
+            final String[] titles = refs.stream().map(ImagePlus::getTitle).toArray(String[]::new);
+            final String choice = gui.getChoice("Take the location of '" + imp.getTitle() + "' from:", "Location",
+                    titles, titles[0]);
+            if (choice == null) return;
+            final ImpUtils.CropMetadata copied = ImpUtils.getCropMetadata(refs.get(Arrays.asList(titles)
+                    .indexOf(choice)));
+            ImpUtils.setCropMetadata(imp, copied.voxelMin(), copied.channel(), copied.frame(), copied.level(),
+                    copied.downsampling());
+        }
+        final boolean likelyLabels = imp.getProcessor().isColorLut()
+                || (imp.getBitDepth() == 8 && imp.getProcessor().isBinary());
+        final String labelsOption = "Labels or binary mask (never interpolated)";
+        final String kind = gui.getChoice("Image contains:", "Open Image as Source",
+                new String[] { labelsOption, "Intensity values (interpolated)" },
+                likelyLabels ? labelsOption : "Intensity values (interpolated)");
+        if (kind == null) return;
+        final boolean labels = labelsOption.equals(kind);
+        final bdv.viewer.Source<?> reference = getCurrentSource().getSpimSource();
+        final int t = Math.max(0, getCurrentTimepoint() - 1);
+        updateStatus("Adding image as source...", 0, -1);
+        new SwingWorker<double[], Void>() {
+            private bdv.viewer.Source<?> source;
+
+            @Override
+            protected double[] doInBackground() {
+                source = BigDataUtils.lazyLevelsSource(imp, reference, t, labels,
+                        ImgUtils.LabelReduction.FOREGROUND);
+                final ij.process.StackStatistics stats = new ij.process.StackStatistics(imp);
+                final int bits = imp.getBitDepth();
+                // Images of more than 16 bits are converted to 16 bits (see BigDataUtils#lazyLevelsSource)
+                if (bits == 8 || bits == 16) return new double[] { stats.min, stats.max, stats.max };
+                return labels ? new double[] { 0, Math.min(65535, stats.max), stats.max }
+                        : new double[] { 0, 65535, stats.max };
+            }
+
+            @Override
+            protected void done() {
+                updateStatus(null, 0, 0);
+                try {
+                    final double[] range = get();
+                    addSceneSource(source, range[0], (range[1] > range[0]) ? range[1] : range[0] + 1);
+                    if (labels && range[2] > 65535)
+                        showViewerMessage("Label IDs above 65535 wrap around in the display");
+                } catch (final Exception ex) {
+                    final Throwable cause = (ex.getCause() == null) ? ex : ex.getCause();
+                    gui.error("Image could not be added: " + cause.getMessage());
+                }
+            }
+        }.execute();
+    }
+
     /**
      * Extracts the region covered by the active image (an image extracted from the active source, or tagged as such,
      * see {@link ImpUtils#getCropMetadata(ImagePlus)}) at another resolution level. The result has the same
@@ -3800,13 +3912,7 @@ public abstract class AbstractBigViewer {
             this.title = title;
             this.imp = imp;
             tagged = ImpUtils.getCropMetadata(imp);
-            if (tagged == null) {
-                for (final ImagePlus other : ImpUtils.getOpenImages()) {
-                    if (other == imp || ImpUtils.getCropMetadata(other) == null) continue;
-                    if (other.getWidth() == imp.getWidth() && other.getHeight() == imp.getHeight()
-                            && other.getNSlices() == imp.getNSlices()) refs.add(other);
-                }
-            }
+            if (tagged == null) refs.addAll(taggedImagesLike(imp));
             final String[] labels = levelLabels();
             nLevels = labels.length;
             fromCombo = new JComboBox<>(labels);
