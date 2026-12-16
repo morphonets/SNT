@@ -358,7 +358,7 @@ public class CostPalette extends WizardPalette {
         if (metricsTimeout != null) metricsTimeout.stop();
         if (paletteWindow != null) {
             paletteWindow.refreshMetrics();
-            if (result == null) new GuiUtils(paletteWindow).tempMsg("Metrics unavailable (timed out or failed)", 4000);
+            if (result == null) new GuiUtils(paletteWindow).tempMsg("Metrics unavailable (timed out or failed)", -1, 4000);
         }
     }
 

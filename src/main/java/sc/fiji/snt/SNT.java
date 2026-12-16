@@ -3294,12 +3294,42 @@ public class SNT extends MultiDThreePanes implements
 		final CostType costType;
 		final SearchImageType searchImageType;
 		final boolean useSecondary;
+		final SearchType searchType;
+		final HeuristicType heuristicType;
+		final boolean useSubVolumeStats;
+		final double zFudge;
+		final long maxStatsSamples;
+		// Identity of the secondary image when in use (file path, size, timestamp), null if it
+		// cannot be identified (e.g., filtered in session, parameters not recorded)
+		final String secondaryId;
 
 		private SearchSettingsSnapshot(final CostType costType, final SearchImageType searchImageType,
-										final boolean useSecondary) {
+										final boolean useSecondary, final SearchType searchType,
+										final HeuristicType heuristicType, final boolean useSubVolumeStats,
+										final double zFudge, final long maxStatsSamples, final String secondaryId) {
 			this.costType = costType;
 			this.searchImageType = searchImageType;
 			this.useSecondary = useSecondary;
+			this.searchType = searchType;
+			this.heuristicType = heuristicType;
+			this.useSubVolumeStats = useSubVolumeStats;
+			this.zFudge = zFudge;
+			this.maxStatsSamples = maxStatsSamples;
+			this.secondaryId = secondaryId;
+		}
+
+		/**
+		 * Returns a string that changes whenever any frozen setting that can alter a search result
+		 * changes, e.g., to key cached results (see {@link RetraceCache}).
+		 *
+		 * @return the fingerprint, or null if the settings cannot be fingerprinted reliably (secondary
+		 *         image in use but not identifiable)
+		 */
+		public String fingerprint() {
+			if (useSecondary && secondaryId == null) return null;
+			return String.join("|", costType.name(), searchImageType.name(), searchType.name(),
+					heuristicType.name(), String.valueOf(useSubVolumeStats), String.valueOf(zFudge),
+					String.valueOf(maxStatsSamples), useSecondary ? secondaryId : "-");
 		}
 	}
 
@@ -3312,7 +3342,14 @@ public class SNT extends MultiDThreePanes implements
 	 *         (filtered) image state
 	 */
 	public SearchSettingsSnapshot snapshotSearchSettings() {
-		return new SearchSettingsSnapshot(costType, searchImageType, isTracingOnSecondaryImageActive());
+		final boolean useSecondary = isTracingOnSecondaryImageActive();
+		String secondaryId = null;
+		if (useSecondary && secondaryImageFile != null) {
+			secondaryId = secondaryImageFile.getAbsolutePath() + ":" + secondaryImageFile.length() + ":"
+					+ secondaryImageFile.lastModified();
+		}
+		return new SearchSettingsSnapshot(costType, searchImageType, useSecondary, searchType, heuristicType,
+				isUseSubVolumeStats, oneMinusErfZFudge, maxStatsSamples, secondaryId);
 	}
 
 	private <T extends RealType<T>> AbstractSearch createSearch(final int x_start,
@@ -3345,6 +3382,10 @@ public class SNT extends MultiDThreePanes implements
 		final boolean useSecondary = (settings != null) ? settings.useSecondary : isTracingOnSecondaryImageActive();
 		final CostType effCostType = (settings != null) ? settings.costType : costType;
 		final SearchImageType effSearchImageType = (settings != null) ? settings.searchImageType : searchImageType;
+		final SearchType effSearchType = (settings != null) ? settings.searchType : searchType;
+		final HeuristicType effHeuristicType = (settings != null) ? settings.heuristicType : heuristicType;
+		final double effZFudge = (settings != null) ? settings.zFudge : oneMinusErfZFudge;
+		final long effMaxStatsSamples = (settings != null) ? settings.maxStatsSamples : maxStatsSamples;
 
 		final RandomAccessibleInterval<T> img = useSecondary ? getSecondaryData()
 				: (useStreamedSource ? getStreamedOrLoadedData() : getLoadedData());
@@ -3354,7 +3395,10 @@ public class SNT extends MultiDThreePanes implements
 		// below computes fresh sub-volume-local statistics from img itself either way, already correctly source-aware
 		// NB: getStreamedOrLoadedStats() may trigger a full pass over the source, so it is only evaluated if its result
 		// is actually used, i.e., not when local statistics replace it just below
-		final boolean subVolumeStats = isUseSubVolumeStats;
+		// A frozen-settings search over the streamed source always uses local statistics: the global
+		// alternative would need a pass over the whole (possibly remote) source
+		final boolean subVolumeStats = (settings != null)
+				? (settings.useSubVolumeStats || useStreamedSource) : isUseSubVolumeStats;
 		ImageStatistics imgStats = useSecondary ? statsSecondary
 				: (useStreamedSource ? (subVolumeStats ? stats : getStreamedOrLoadedStats()) : stats);
 		if (subVolumeStats)
@@ -3366,7 +3410,7 @@ public class SNT extends MultiDThreePanes implements
 			final long tStats = System.nanoTime();
 			imgStats = computeImgStats(
 					ImgUtils.subInterval(img, new Point(x_start, y_start, z_start), new Point(x_end, y_end, z_end), 10),
-					new ImageStatistics(), effCostType, maxStatsSamples);
+					new ImageStatistics(), effCostType, effMaxStatsSamples);
 			SNTUtils.log("Local statistics (" + effCostType + ") took " + (System.nanoTime() - tStats) / 1000000 + " ms");
 		}
 
@@ -3378,12 +3422,12 @@ public class SNT extends MultiDThreePanes implements
 				break;
 			case PROBABILITY:
 				OneMinusErf cost = new OneMinusErf(imgStats.max, imgStats.mean, imgStats.stdDev);
-				cost.setZFudge(oneMinusErfZFudge);
+				cost.setZFudge(effZFudge);
 				costFunction = cost;
 				break;
 			case PROBABILITY_FLOOR:
 				OneMinusErfFloor costFloor = new OneMinusErfFloor(imgStats.max, imgStats.mean, imgStats.stdDev);
-				costFloor.setZFudge(oneMinusErfZFudge);
+				costFloor.setZFudge(effZFudge);
 				costFunction = costFloor;
 				break;
 			case DIFFERENCE:
@@ -3396,7 +3440,7 @@ public class SNT extends MultiDThreePanes implements
 				throw new IllegalArgumentException("BUG: Unknown cost function " + effCostType);
 		}
 
-		Heuristic heuristic = switch (heuristicType) {
+		Heuristic heuristic = switch (effHeuristicType) {
 			case EUCLIDEAN -> new Euclidean(getCalibration());
 			case DIJKSTRA -> new Dijkstra();
 			default -> throw new IllegalArgumentException("BUG: Unknown heuristic " + heuristicType);
@@ -3448,7 +3492,7 @@ public class SNT extends MultiDThreePanes implements
 		searchCal.pixelHeight = y_spacing;
 		searchCal.pixelDepth = z_spacing;
 		searchCal.setUnit(spacing_units);
-		return switch (searchType) {
+		return switch (effSearchType) {
 			case ASTAR -> new TracerThread(
 					img,
 					searchCal,
@@ -3973,6 +4017,23 @@ public class SNT extends MultiDThreePanes implements
 	 */
 	public Path autoTraceSync(final List<SNTPoint> pointList, final PointInImage forkPoint,
 							   final SearchSettingsSnapshot settings) {
+		return autoTraceSync(pointList, forkPoint, settings, false);
+	}
+
+	/**
+	 * Variant of {@link #autoTraceSync(List, PointInImage, SearchSettingsSnapshot)} that can search the full
+	 * streamed source instead of the data currently loaded (e.g., a materialized crop). Local image statistics
+	 * are always used when searching the streamed source.
+	 *
+	 * @param pointList         the waypoints to connect, start to end
+	 * @param forkPoint         optional fork point of the parent Path, or null
+	 * @param settings          a snapshot from {@link #snapshotSearchSettings()}, or null to read the live settings
+	 * @param useStreamedSource if true, searches the full streamed source (see {@link #isStreamMode()}), regardless
+	 *                          of any materialized crop. Equivalent to false if no crop was ever materialized
+	 * @return the stitched path, or null if any segment failed to produce a result
+	 */
+	public Path autoTraceSync(final List<SNTPoint> pointList, final PointInImage forkPoint,
+							   final SearchSettingsSnapshot settings, final boolean useStreamedSource) {
 		if (pointList == null || pointList.isEmpty())
 			throw new IllegalArgumentException("pointList cannot be null or empty");
 		final Path fullPath = new Path(x_spacing, y_spacing, z_spacing, spacing_units);
@@ -3980,7 +4041,7 @@ public class SNT extends MultiDThreePanes implements
 			final SNTPoint start = pointList.get(i);
 			final SNTPoint end = pointList.get(i + 1);
 			final AbstractSearch search = createSearch(start.getX(), start.getY(), start.getZ(),
-					end.getX(), end.getY(), end.getZ(), settings);
+					end.getX(), end.getY(), end.getZ(), settings, useStreamedSource);
 			search.run(); // synchronous: runs on the calling (already-background) thread
 			final Path pathResult = search.getResult();
 			if (pathResult == null) {
@@ -3991,8 +4052,9 @@ public class SNT extends MultiDThreePanes implements
 			// pathResult's raw nodes are missing both the crop-relative and worldOriginOffset
 			// components (see cropRelativeCanvasOffset()). Correct only the crop-relative
 			// portion here; applyWorldOriginOffsetIfAny() completes the rest, once, below
-			final PointInCanvas segCropOffset = cropRelativeCanvasOffset();
-			if (segCropOffset.x != 0 || segCropOffset.y != 0 || segCropOffset.z != 0) {
+			// (a streamed-source search indexes the default grid: no crop-relative correction needed)
+			final PointInCanvas segCropOffset = useStreamedSource ? null : cropRelativeCanvasOffset();
+			if (segCropOffset != null && (segCropOffset.x != 0 || segCropOffset.y != 0 || segCropOffset.z != 0)) {
 				for (int j = 0; j < pathResult.size(); j++) {
 					final PointInImage node = pathResult.getNodeWithoutChecks(j);
 					node.x -= segCropOffset.x * x_spacing;
@@ -4009,8 +4071,91 @@ public class SNT extends MultiDThreePanes implements
 		applyWorldOriginOffsetIfAny(fullPath);
 		// See runHeadlessTrace()'s equivalent stamp: canvasOffset defaults to (0,0,0) on a freshly
 		// created Path and nothing else sets it before this returns
-		fullPath.setCanvasOffset(activeCanvasPixelOffset);
+		fullPath.setCanvasOffset(useStreamedSource ? defaultCanvasPixelOffset() : activeCanvasPixelOffset);
 		return fullPath;
+	}
+
+	/**
+	 * Builds a Path from nodes already expressed in world coordinates (e.g., a result restored from a
+	 * {@link RetraceCache}), stamped like the output of
+	 * {@link #autoTraceSync(List, PointInImage, SearchSettingsSnapshot, boolean)}.
+	 *
+	 * @param worldNodes the nodes, each {@code {x, y, z}}
+	 * @param useStreamedSource whether the nodes were obtained by searching the streamed source
+	 * @return the path
+	 */
+	public Path pathFromWorldNodes(final List<double[]> worldNodes, final boolean useStreamedSource) {
+		final Path path = new Path(x_spacing, y_spacing, z_spacing, spacing_units);
+		for (final double[] n : worldNodes)
+			path.addPointDouble(n[0], n[1], n[2]);
+		path.setCTposition(channel, frame);
+		path.setCanvasOffset(useStreamedSource ? defaultCanvasPixelOffset() : activeCanvasPixelOffset);
+		return path;
+	}
+
+	/**
+	 * Checks if all nodes of a path lie inside the materialized crop, away from its boundaries
+	 *
+	 * @param path          the path to be tested
+	 * @param marginVoxels  the minimum distance (in voxels, along each axis) between any node and the crop boundary
+	 * @return true if a crop is materialized and the path is fully inside it (by the given margin), false otherwise
+	 * @see #getMaterializedCropWorldBounds()
+	 */
+	public boolean isWithinMaterializedCrop(final Path path, final double marginVoxels) {
+		final BoundingBox bounds = getMaterializedCropWorldBounds();
+		if (bounds == null || path == null) return false;
+		final PointInImage o = bounds.origin();
+		final PointInImage e = bounds.originOpposite();
+		final double mx = marginVoxels * x_spacing;
+		final double my = marginVoxels * y_spacing;
+		final double mz = marginVoxels * z_spacing;
+		for (int i = 0; i < path.size(); i++) {
+			final PointInImage n = path.getNodeWithoutChecks(i);
+			if (n.x < o.x + mx || n.x > e.x - mx || n.y < o.y + my || n.y > e.y - my
+					|| (depth > 1 && (n.z < o.z + mz || n.z > e.z - mz))) return false;
+		}
+		return true;
+	}
+
+	/**
+	 * Returns a string identifying the image being traced (source location, dimensions, calibration, channel and
+	 * frame), e.g., to key data derived from it (see {@link RetraceCache}). Two sessions on the same source yield
+	 * the same string.
+	 *
+	 * @return the fingerprint, or null if the source cannot be reliably identified (e.g., an image that has
+	 *         not been saved to disk)
+	 */
+	public String getSourceFingerprint() {
+		final StringBuilder sb = new StringBuilder();
+		if (isStreamMode()) {
+			final sc.fiji.snt.viewer.AbstractBigViewer viewer = (getUI() == null) ? null : getUI().getActiveBigViewer();
+			final String src = (viewer == null) ? null : viewer.getPrimarySourcePath();
+			if (src == null || src.isEmpty()) return null;
+			sb.append("stream:").append(src);
+		} else {
+			final ImagePlus imp = getImagePlus();
+			final ij.io.FileInfo fi = (imp == null) ? null : imp.getOriginalFileInfo();
+			if (fi == null || fi.fileName == null || fi.directory == null || fi.directory.isEmpty()) return null;
+			sb.append("image:").append(fi.directory).append(fi.fileName);
+		}
+		final int[] dims = getFullImageDimensions();
+		sb.append('|').append(dims[0]).append('x').append(dims[1]).append('x').append(dims[2]);
+		sb.append('|').append(x_spacing).append(',').append(y_spacing).append(',').append(z_spacing);
+		sb.append('|').append("C").append(channel).append("T").append(frame);
+		return sb.toString();
+	}
+
+	/**
+	 * Returns a string identifying the data a search would run on: the full streamed source, or the loaded data
+	 * (including the location of a materialized crop, if any)
+	 *
+	 * @param useStreamedSource whether the full streamed source is searched
+	 * @return the tag
+	 */
+	public String getSearchDomainTag(final boolean useStreamedSource) {
+		if (useStreamedSource) return "stream";
+		final PointInCanvas off = activeCanvasPixelOffset;
+		return "loaded:" + width + "x" + height + "x" + depth + "@" + off.x + "," + off.y + "," + off.z;
 	}
 
 	private Path autoTraceHeadless(final List<SNTPoint> pointList, final PointInImage forkPoint,

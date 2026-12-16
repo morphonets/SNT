@@ -64,6 +64,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -103,6 +104,7 @@ public class PathManagerUI extends JDialog implements PathAndFillListener,
     private static final Pattern MARKER_TAG_PATTERN = Pattern.compile(" ?\\[" + SYM_MARKER + "\\d+]");
 
     private final HelpfulJTree tree;
+    private final JScrollPane treeScrollPane;
     private final SNT plugin;
     private final PathAndFillManager pathAndFillManager;
     private SNTTable table;
@@ -151,6 +153,7 @@ public class PathManagerUI extends JDialog implements PathAndFillListener,
         add(proofReadingToolBar, BorderLayout.PAGE_START);
 
         final JScrollPane scrollPane = new JScrollPane();
+        treeScrollPane = scrollPane;
         scrollPane.getViewport().add(tree);
         navToolbar = new NavigationToolBar(tree);
         final JPanel treePanel = new JPanel(new BorderLayout());
@@ -367,8 +370,14 @@ public class PathManagerUI extends JDialog implements PathAndFillListener,
         jmi.setToolTipText("Refines paths in multispectral (Brainbow) images");
         jmi.addActionListener(multiPathListener);
         fitMenu.add(jmi);
-        fitMenu.addSeparator();
+        jmi = new JMenuItem("Clear Re-trace Progress...", IconFactory.menuIcon(IconFactory.GLYPH.BROOM));
+        jmi.setToolTipText("<HTML>Deletes the paths saved by earlier re-trace runs."
+                + "<br>Unused progress is also removed automatically after " + RetraceCache.DEFAULT_MAX_AGE_DAYS
+                + " days");
+        jmi.addActionListener(e -> clearRetraceProgress());
+        fitMenu.add(jmi);
 
+        fitMenu.addSeparator();
         jmi = GuiUtils.MenuItems.openHelpURL("<HTML>Help on <i>Refining/Fitting", FIT_URI);
         fitMenu.add(jmi);
 
@@ -1110,6 +1119,21 @@ public class PathManagerUI extends JDialog implements PathAndFillListener,
         if (imp != null) imp.setPosition(p.getChannel(), imp.getSlice(), p.getFrame()); // 1-based indices
     }
 
+    private void clearRetraceProgress() {
+        final File workspace = plugin.getPrefs().getWorkspaceDir();
+        final File root = (workspace == null) ? null : RetraceCache.folderIn(workspace);
+        final long size = RetraceCache.sizeOf(root);
+        if (size == 0) {
+            guiUtils.centeredMsg("There is no saved re-trace progress.", "Nothing to Delete");
+            return;
+        }
+        if (!guiUtils.getConfirmation("Discard the saved progress of previous re-trace runs ("
+                + SNTUtils.formatBytes(size) + ")? Those paths will be re-traced from scratch next time.",
+                "Clear Re-trace Progress")) return;
+        final int n = RetraceCache.clearAll(root);
+        displayTmpMsg(n + " file(s) deleted");
+    }
+
     private void displayTmpMsg(final String msg) {
         assert SwingUtilities.isEventDispatchThread();
         guiUtils.tempMsg(msg);
@@ -1368,6 +1392,14 @@ public class PathManagerUI extends JDialog implements PathAndFillListener,
             // default no-op
         }
 
+        /**
+         * Optional hook called in {@code done()}, after {@link #applyResults(List)}: a short summary to be left on
+         * display over the path list for a few seconds, or null for none
+         */
+        String completionSummary() {
+            return null;
+        }
+
         void showPrompt() {
             showPromptAndThen(false);
         }
@@ -1430,7 +1462,7 @@ public class PathManagerUI extends JDialog implements PathAndFillListener,
             final String statusMsg = statusMessage(nPaths, processors);
             ui.showStatus(statusMsg, false);
             setEnabledCommands(false);
-            final JDialog msg = guiUtils.floatingMsg(statusMsg, false);
+            final GuiUtils.Overlay msg = guiUtils.overlayMsg(statusMsg, treeScrollPane);
 
             worker = new SwingWorker<>() {
                 @Override
@@ -1438,7 +1470,20 @@ public class PathManagerUI extends JDialog implements PathAndFillListener,
                     try (final ExecutorService es = Executors.newFixedThreadPool(processors)) {
                         try {
                             propagateSettings(workers);
-                            final List<Future<Path>> results = es.invokeAll(workers);
+                            final AtomicInteger finished = new AtomicInteger();
+                            final List<Callable<Path>> tasks = new ArrayList<>(nPaths);
+                            for (final T w : workers) {
+                                tasks.add(() -> {
+                                    try {
+                                        return w.call();
+                                    } finally {
+                                        final int n = finished.incrementAndGet();
+                                        msg.setMessage(statusMsg + "\n" + n + "/" + nPaths + " done");
+                                        msg.setProgress(n / (double) nPaths);
+                                    }
+                                });
+                            }
+                            final List<Future<Path>> results = es.invokeAll(tasks);
                             for (final Future<Path> result : results) result.get();
                         } catch (final InterruptedException e) {
                             Thread.currentThread().interrupt();
@@ -1470,7 +1515,13 @@ public class PathManagerUI extends JDialog implements PathAndFillListener,
                 protected void done() {
                     if (workers != null) applyResults(workers);
                     refreshManager(true, false, getSelectedPaths(true));
-                    msg.dispose();
+                    final String summary = completionSummary();
+                    if (summary == null) {
+                        msg.dispose();
+                    } else {
+                        msg.setMessage(summary);
+                        msg.disposeAfter(4000);
+                    }
                     plugin.changeUIState(preState);
                     setEnabledCommands(true);
                     ui.showStatus(null, false);
@@ -1669,6 +1720,15 @@ public class PathManagerUI extends JDialog implements PathAndFillListener,
             plugin.setBatchRetraceChannelFrame(null, null);
         }
 
+        private String summary;
+
+        @Override
+        String completionSummary() {
+            final String s = summary;
+            summary = null;
+            return s;
+        }
+
         @Override
         void applyResults(final List<AStarRefiner> workers) {
             int count = 0;
@@ -1678,7 +1738,11 @@ public class PathManagerUI extends JDialog implements PathAndFillListener,
                     count++;
                 }
             }
-            SNTUtils.log("A* re-trace: " + count + "/" + workers.size() + " path(s) re-traced");
+            final long restored = workers.stream().filter(r -> r.succeeded() && r.wasCached()).count();
+            SNTUtils.log("A* re-trace: " + count + "/" + workers.size() + " path(s) re-traced"
+                    + ((restored > 0) ? " (" + restored + " restored from saved progress)" : ""));
+            summary = (restored > 0) ? "Done: " + (count - restored) + " re-traced, " + restored
+                    + " restored from saved progress" : null;
             if (count < workers.size()) {
                 guiUtils.centeredMsg((workers.size() - count) + "/" + workers.size()
                         + " path(s) could not be re-traced. " + GuiUtils.consoleHint() + ".", "Some Paths Not Re-traced");
@@ -5528,6 +5592,44 @@ public class PathManagerUI extends JDialog implements PathAndFillListener,
             }
         }
 
+        /**
+         * Reports how many of the paths to be re-traced have saved progress, without creating any folder.
+         * Returns an HTML snippet to be appended to the confirmation message, empty if nothing has been saved.
+         * Leaves the (temporary) cache set on each refiner: the caller sets the definitive one
+         */
+        private String describeSavedProgress(final List<AStarRefiner> refiners) {
+            final File workspace = plugin.getPrefs().getWorkspaceDir();
+            final RetraceCache existing = (workspace == null) ? null
+                    : RetraceCache.peek(RetraceCache.folderIn(workspace), plugin.getSourceFingerprint());
+            if (existing == null || existing.size() == 0) return "";
+            refiners.forEach(r -> r.setCache(existing));
+            final long n = refiners.stream().filter(AStarRefiner::hasSavedResult).count();
+            if (n == 0)
+                return "<p>Progress saved for this image does not match the selected paths or the current settings.</p>";
+            return "<p><b>Saved progress found for " + n + " of " + refiners.size() + " path(s).</b> If the option "
+                    + "below is on, these are restored without searching.</p>";
+        }
+
+        /** Returns the cache holding re-traced paths for the current image, or null (after notifying) if unavailable */
+        private RetraceCache createRetraceCache() {
+            final File workspace = (plugin.getUI() == null) ? null : plugin.getUI().getOrPromptForWorkspace();
+            if (workspace == null) {
+                guiUtils.centeredMsg("No workspace is available. Re-tracing will proceed without saving progress.",
+                        "Progress Not Saved");
+                return null;
+            }
+            try {
+                final File root = RetraceCache.folderIn(workspace);
+                RetraceCache.prune(root, RetraceCache.DEFAULT_MAX_AGE_DAYS);
+                return new RetraceCache(root, plugin.getSourceFingerprint());
+            } catch (final IOException ex) {
+                SNTUtils.error("Could not create re-trace progress folder", ex);
+                guiUtils.centeredMsg("The folder for saving progress could not be created. Re-tracing will proceed "
+                        + "without saving it. " + GuiUtils.consoleHint() + ".", "Progress Not Saved");
+                return null;
+            }
+        }
+
         private class AStarRefineCommand implements PathCommand {
             @Override
             public void execute(List<Path> selectedPaths, String cmd) {
@@ -5551,17 +5653,32 @@ public class PathManagerUI extends JDialog implements PathAndFillListener,
                     guiUtils.error("No valid paths to re-trace (paths must have at least 2 nodes).");
                     return;
                 }
-                if (!guiUtils.getConfirmation(
+                final String confirmMsg =
                         "Re-trace " + refiners.size() + " path(s) using the current auto-tracing settings?<ul>"
                                 + "<li>Data structure: " + plugin.getSearchImageType() + "</li>"
                                 + "<li>Cost function: " + plugin.getCostType() + "</li>"
                                 + "<li>Secondary (filtered) image: "
                                 + (plugin.isTracingOnSecondaryImageActive() ? "In use (" + plugin.getFilterType() + ")" : "Not in use") + "</li>"
                                 + "</ul>Existing waypoints are kept; geometry between them is re-derived using a full A* search. "
-                                + "These settings are locked in for the whole batch and won't be affected by later changes.",
-                        "Confirm A* Re-trace")) {
-                    return;
+                                + "These settings are locked in for the whole batch and won't be affected by later changes.";
+                // Resume option: on by default for streamed data (long runs, costly interruptions), off otherwise.
+                // Not offered if the settings or the image cannot be fingerprinted (e.g., secondary image computed in session,
+                // or an image not saved to disk)
+                final boolean canResume = settings.fingerprint() != null && plugin.getSourceFingerprint() != null;
+                final String savedProgressMsg = canResume ? describeSavedProgress(refiners) : "";
+                final String resumePref = plugin.isStreamMode() ? "retrace-resume-stream" : "retrace-resume-incore";
+                final boolean[] choice;
+                if (canResume) {
+                    choice = guiUtils.getConfirmationAndOption(confirmMsg + savedProgressMsg, "Confirm A* Re-trace",
+                            "Save progress so an interrupted re-trace can be resumed",
+                            plugin.getPrefs().getBoolean(resumePref, plugin.isStreamMode()));
+                    if (choice[0]) plugin.getPrefs().set(resumePref, choice[1]);
+                } else {
+                    choice = new boolean[]{guiUtils.getConfirmation(confirmMsg, "Confirm A* Re-trace"), false};
                 }
+                if (!choice[0]) return;
+                final RetraceCache retraceCache = (choice[1]) ? createRetraceCache() : null;
+                refiners.forEach(r -> r.setCache(retraceCache)); // null if not saving progress
                 aStarRefineHelper = new AStarRefineHelper();
                 aStarRefineHelper.refiners = refiners;
                 aStarRefineHelper.retraceUsingPromptAsNeeded();

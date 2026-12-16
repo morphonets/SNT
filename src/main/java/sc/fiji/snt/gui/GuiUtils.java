@@ -119,6 +119,7 @@ import java.util.stream.IntStream;
 /** Misc. utilities for SNT's GUI. */
 public class GuiUtils {
 
+	private static final int DEFAULT_TEMP_MSG_TIMEOUT = 2500;
 	private Component parent;
 	private boolean popupExceptionTriggered;
 	private static JColorChooser colorChooser;
@@ -371,6 +372,44 @@ public class GuiUtils {
 						+ "[dark]border: 16,16,16,16,tint(@background,10%),,8");
 	}
 
+	/**
+	 * Displays a message over the window this instance is attached to, without opening another window or taking
+	 * focus: the message is painted on the window's glass pane, which lets mouse events through. Meant for
+	 * long-running operations, as a replacement for {@link #floatingMsg(String, boolean)}.
+	 *
+	 * @param msg the message. Use {@code \n} for line breaks
+	 * @return a handle to update the message or remove the overlay
+	 * @see Overlay
+	 */
+	public Overlay overlayMsg(final String msg) {
+		return overlayMsg(msg, null, 1.2f);
+	}
+
+	/**
+	 * Displays a message over a component. See {@link #overlayMsg(String)}.
+	 *
+	 * @param msg    the message
+	 * @param target the component to be veiled (e.g., a scroll pane), or null to veil the whole window
+	 * @return a handle to update the message or remove the overlay
+	 */
+	public Overlay overlayMsg(final String msg, final JComponent target) {
+		return overlayMsg(msg, target, 1.2f);
+	}
+
+	/**
+	 * Displays a message over a component. See {@link #overlayMsg(String)}.
+	 *
+	 * @param msg       the message
+	 * @param target    the component to be veiled (e.g., a scroll pane), or null to veil the whole window
+	 * @param fontScale the size of the message relative to the default font (1: default size)
+	 * @return a handle to update the message or remove the overlay
+	 */
+	public Overlay overlayMsg(final String msg, final JComponent target, final float fontScale) {
+		final Component anchor = (target != null) ? target : parent;
+		final JRootPane root = (anchor == null) ? null : SwingUtilities.getRootPane(anchor);
+		return (root == null) ? new Overlay(floatingMsg(msg, false)) : new Overlay(root, target, msg, fontScale);
+	}
+
 	public JDialog floatingMsg(final String msg, final boolean autodismiss) {
 		final JDialog dialog = new FloatingDialog(msg);
 		if (autodismiss) Windows.setAutoDismiss(dialog);
@@ -383,11 +422,23 @@ public class GuiUtils {
 	}
 
 	public void tempMsg(final String msg, final int location) {
+		tempMsg(msg, location, DEFAULT_TEMP_MSG_TIMEOUT);
+	}
+
+	/**
+	 * Displays a transient, non-modal message over the parent window.
+	 *
+	 * @param msg           the message
+	 * @param location      a {@link SwingConstants} position relative to the parent (e.g.,
+	 *                      {@link SwingConstants#CENTER}), or a negative value for the default (bottom left)
+	 * @param timeoutMillis how long the message remains visible, in milliseconds
+	 */
+	public void tempMsg(final String msg, final int location, final int timeoutMillis) {
 		SwingUtilities.invokeLater(() -> {
 			try {
 				if (popup != null && popup.isVisible())
 					popup.hidePopupImmediately();
-				popup = getPopup(msg);
+				popup = getPopup(msg, timeoutMillis);
 				popup.showPopup((location < 0) ? SwingConstants.SOUTH_WEST : location, parent);
 			} catch (final Error ignored) {
 				if (!popupExceptionTriggered) {
@@ -472,7 +523,7 @@ public class GuiUtils {
 		return LocalDateTime.now().format(DateTimeFormatter.ofPattern("EEE dd MMM yyyy, HH:mm:ss"));
 	}
 
-	private JidePopup getPopup(final String msg) {
+	private JidePopup getPopup(final String msg, final int timeoutMillis) {
 		final JLabel label = getLabel(msg);
 		final int mrgn = (int) (uiFontSize()/4);
 		label.setBorder(BorderFactory.createEmptyBorder(mrgn, mrgn, mrgn, mrgn));
@@ -489,7 +540,7 @@ public class GuiUtils {
 		popup.setMovable(false);
 		popup.setDefaultMoveOperation(JidePopup.HIDE_ON_MOVED);
 		popup.setEnsureInOneScreen(true);
-		popup.setTimeout(2500);
+		popup.setTimeout(timeoutMillis);
 		return popup;
 	}
 
@@ -4034,6 +4085,202 @@ public class GuiUtils {
 		}
 	}
 
+
+	/**
+	 * Handle to a message painted over a window or one of its components. The overlay is mouse-transparent and
+	 * non-modal. It takes over the window's glass pane until {@link #dispose()} is called, which restores the
+	 * previous one. Overlays on the same window should be disposed in reverse order of creation. All methods can be
+	 * called from any thread.
+	 */
+	public static final class Overlay {
+
+		private final JRootPane root;
+		private final JDialog fallback;
+		private final Veil veil;
+		private Component previous;
+		private boolean previousVisible;
+
+		// No window to paint on: wraps a floating dialog instead
+		private Overlay(final JDialog fallback) {
+			this.root = null;
+			this.veil = null;
+			this.fallback = fallback;
+		}
+
+		private Overlay(final JRootPane root, final JComponent target, final String msg, final float fontScale) {
+			this.root = root;
+			this.fallback = null;
+			this.veil = new Veil(target, msg, fontScale);
+			onEDT(() -> {
+				previous = root.getGlassPane();
+				previousVisible = previous.isVisible();
+				root.setGlassPane(veil);
+				veil.setVisible(true);
+			});
+		}
+
+		/**
+		 * Changes the message
+		 *
+		 * @param msg the new message
+		 */
+		public void setMessage(final String msg) {
+			if (veil != null) onEDT(() -> {
+				veil.message = msg;
+				veil.repaint();
+			});
+		}
+
+		/**
+		 * Displays a progress bar under the message
+		 *
+		 * @param fraction the fraction completed, between 0 and 1. A negative value hides the bar
+		 */
+		public void setProgress(final double fraction) {
+			if (veil != null) onEDT(() -> {
+				veil.progress = fraction;
+				veil.repaint();
+			});
+		}
+
+		/**
+		 * Removes the overlay after a delay, e.g., to leave a final message on display. Hides the progress bar.
+		 *
+		 * @param delayMillis the delay, in milliseconds
+		 */
+		public void disposeAfter(final int delayMillis) {
+			setProgress(-1);
+			onEDT(() -> {
+				final Timer timer = new Timer(delayMillis, e -> dispose());
+				timer.setRepeats(false);
+				timer.start();
+			});
+		}
+
+		/** Removes the overlay */
+		public void dispose() {
+			if (fallback != null) {
+				fallback.dispose();
+				return;
+			}
+			onEDT(() -> {
+				if (root.getGlassPane() == veil) {
+					root.setGlassPane(previous);
+					previous.setVisible(previousVisible);
+				} else {
+					veil.setVisible(false);
+				}
+			});
+		}
+
+		private static void onEDT(final Runnable r) {
+			if (SwingUtilities.isEventDispatchThread()) r.run();
+			else SwingUtilities.invokeLater(r);
+		}
+
+		private static final class Veil extends JComponent {
+			private final JComponent target;
+			private final float fontScale;
+			private volatile String message;
+			private volatile double progress = -1;
+
+			Veil(final JComponent target, final String message, final float fontScale) {
+				this.target = target;
+				this.message = message;
+				this.fontScale = fontScale;
+				setOpaque(false);
+			}
+
+			@Override
+			public boolean contains(final int x, final int y) {
+				return false; // let mouse events through
+			}
+
+			@Override
+			protected void paintComponent(final Graphics g) {
+				final Component t = (target != null) ? target : getRootPane().getContentPane();
+				if (!t.isShowing() || t.getWidth() < 1) return;
+				// Colors come from the component being veiled, so that text always contrasts with background
+				Component src = t;
+				if (t instanceof JScrollPane sp && sp.getViewport().getView() != null) src = sp.getViewport().getView();
+				final Color bg = src.getBackground();
+				Color fg = src.getForeground();
+				if (fg == null) fg = UIManager.getColor("Label.foreground");
+				final Point p = SwingUtilities.convertPoint(t, 0, 0, this);
+				final Rectangle r = new Rectangle(p.x, p.y, t.getWidth(), t.getHeight());
+				final Graphics2D g2 = (Graphics2D) g.create();
+				g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+				g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+				g2.clipRect(r.x, r.y, r.width, r.height); // text never spills over neighboring components
+				g2.setComposite(AlphaComposite.SrcOver.derive(0.4f));
+				g2.setColor(bg);
+				g2.fillRect(r.x, r.y, r.width, r.height);
+				g2.setComposite(AlphaComposite.SrcOver);
+				g2.setFont(getFont().deriveFont(Font.BOLD, getFont().getSize2D() * fontScale));
+				final FontMetrics fm = g2.getFontMetrics();
+				final List<String> lines = wrap(String.valueOf(message), fm, Math.max(50, r.width - 40));
+				final int lineH = fm.getHeight();
+				final int pad = 12;
+				int textW = 0;
+				for (final String line : lines) textW = Math.max(textW, fm.stringWidth(line));
+				final double prog = progress;
+				final int barH = (prog >= 0) ? 6 : 0;
+				final int barGap = (prog >= 0) ? 8 : 0;
+				final int boxW = Math.max(textW, (prog >= 0) ? Math.min(300, r.width - 40) : 0) + 2 * pad;
+				final int boxH = lines.size() * lineH + barGap + barH + 2 * pad;
+				final int boxX = r.x + (r.width - boxW) / 2;
+				final int boxY = r.y + (r.height - boxH) / 2;
+				// Backing plaque, for legibility over content
+				g2.setComposite(AlphaComposite.SrcOver.derive(0.85f));
+				g2.setColor(bg);
+				g2.fillRoundRect(boxX, boxY, boxW, boxH, 12, 12);
+				g2.setComposite(AlphaComposite.SrcOver);
+				g2.setColor(fg);
+				int y = boxY + pad + fm.getAscent();
+				for (final String line : lines) {
+					g2.drawString(line, r.x + (r.width - fm.stringWidth(line)) / 2, y);
+					y += lineH;
+				}
+				if (prog >= 0) {
+					final int barW = boxW - 2 * pad;
+					final int barY = boxY + pad + lines.size() * lineH + barGap;
+					g2.setComposite(AlphaComposite.SrcOver.derive(0.25f));
+					g2.fillRoundRect(boxX + pad, barY, barW, barH, barH, barH);
+					g2.setComposite(AlphaComposite.SrcOver);
+					g2.fillRoundRect(boxX + pad, barY, (int) Math.round(barW * Math.min(1d, prog)), barH, barH, barH);
+				}
+				g2.dispose();
+			}
+
+			private static List<String> wrap(final String text, final FontMetrics fm, final int maxWidth) {
+				final List<String> lines = new ArrayList<>();
+				for (final String paragraph : text.split("\n")) {
+					final StringBuilder line = new StringBuilder();
+					for (String word : paragraph.split(" ")) {
+						if (line.length() > 0 && fm.stringWidth(line + " " + word) > maxWidth) {
+							lines.add(line.toString());
+							line.setLength(0);
+						}
+						// Break tokens that are wider than the available width (e.g., file paths)
+						while (fm.stringWidth(word) > maxWidth && word.length() > 1) {
+							int cut = word.length() - 1;
+							while (cut > 1 && fm.stringWidth(word.substring(0, cut)) > maxWidth) cut--;
+							if (line.length() > 0) {
+								lines.add(line.toString());
+								line.setLength(0);
+							}
+							lines.add(word.substring(0, cut));
+							word = word.substring(cut);
+						}
+						if (line.length() > 0) line.append(' ');
+						line.append(word);
+					}
+					lines.add(line.toString());
+				}
+				return lines;
+			}
+		}
+	}
 
 	/** An undecorated, always-on-top dialog that floats a short message near its parent; used by {@link #floatingMsg}. */
 	private class FloatingDialog extends JDialog implements ComponentListener, WindowListener {
