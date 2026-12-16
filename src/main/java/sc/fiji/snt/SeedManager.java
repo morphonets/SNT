@@ -25,10 +25,10 @@ package sc.fiji.snt;
 import com.formdev.flatlaf.ui.FlatRoundBorder;
 import ij.ImagePlus;
 import ij.gui.Roi;
-import ij.plugin.frame.RoiManager;
 import net.imglib2.display.ColorTable;
 import net.imglib2.realtransform.AffineTransform3D;
 import org.scijava.command.CommandService;
+import sc.fiji.snt.analysis.RoiConverter;
 import sc.fiji.snt.analysis.NodeStatistics;
 import sc.fiji.snt.analysis.curation.PlausibilityCheck;
 import sc.fiji.snt.gui.CalloutManager;
@@ -794,11 +794,9 @@ public class SeedManager extends JPanel {
     }
 
     private void dispatchRoiDrop(final File[] files) {
-        RoiManager rm = RoiManager.getInstance2();
-        if (rm == null) rm = new RoiManager();
-        final int before = rm.getCount();
-        for (final File f : files) rm.runCommand("Open", f.getAbsolutePath());
-        if (rm.getCount() == before) {
+        boolean loaded = false;
+        for (final File f : files) loaded |= RoiConverter.openInRoiManager(f);
+        if (!loaded) {
             sntui.error("Could not load ROIs from the dropped file(s).");
             return;
         }
@@ -1244,8 +1242,7 @@ public class SeedManager extends JPanel {
         jmi.setToolTipText("Extracts seeds from ROI centroids");
         menu.add(jmi);
         jmi.addActionListener(e -> {
-            final RoiManager rm = RoiManager.getInstance2();
-            if (rm == null || rm.getCount() == 0) {
+            if (RoiConverter.getRoiManagerCount() == 0) {
                 sntui.error("ROI Manager is either closed or empty.");
                 return;
             }
@@ -1269,10 +1266,9 @@ public class SeedManager extends JPanel {
         jmi.setToolTipText( "Stores selected seed(s) (or all seeds when none are selected) in the ROI Manager.");
         menu.add(jmi);
         jmi.addActionListener(e -> {
-            final RoiManager rm = RoiManager.getInstance2();
-            if (rm != null && rm.getCount() > 0 && sntui.guiUtils.getConfirmation("Clear existing ROI Manager ROIs?",
-                    "Clear ROI Manager")) {
-                rm.reset();
+            if (RoiConverter.getRoiManagerCount() > 0 && sntui.guiUtils.getConfirmation(
+                    "Clear existing ROI Manager ROIs?", "Clear ROI Manager")) {
+                RoiConverter.resetRoiManager();
             }
             saveToROIs();
         });
@@ -1516,9 +1512,7 @@ public class SeedManager extends JPanel {
             sntui.error("No ROIs could be produced from the " + sel.size() + " selected seeds.");
             return;
         }
-        RoiManager rm = RoiManager.getInstance2();
-        if (rm == null) rm = new RoiManager();
-        rois.forEach(rm::addRoi);
+        RoiConverter.addToRoiManager(rois);
         sntui.showStatus(String.format("%d ROI(s) exported", rois.size()), true);
     }
 

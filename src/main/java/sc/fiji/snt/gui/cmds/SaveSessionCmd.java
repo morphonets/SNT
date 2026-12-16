@@ -26,7 +26,6 @@ import ij.ImagePlus;
 import ij.gui.PlotWindow;
 import ij.gui.Roi;
 import ij.measure.Calibration;
-import ij.plugin.frame.RoiManager;
 import org.scijava.ItemVisibility;
 import org.scijava.command.Command;
 import org.scijava.plugin.Parameter;
@@ -293,18 +292,13 @@ public class SaveSessionCmd extends CommonDynamicCmd {
             }
         }
         // ROI Manager
-        final RoiManager rm = RoiManager.getInstance();
-        if (rm == null || rm.getCount() == 0) {
+        if (RoiConverter.getRoiManagerCount() == 0) {
             return;
         }
-        final int[] selected = rm.getSelectedIndexes();
-        rm.deselect();
-        final File outFile4 = new File(outDir, "ROIs-RM.zip");
-        if (!rm.save(outFile4.getAbsolutePath())) {
+        if (!RoiConverter.saveRoiManager(new File(outDir, "ROIs-RM.zip"))) {
             SNTUtils.error("Could not save ROI Manager ROIs");
             failures++;
         }
-        rm.setSelectedIndexes(selected);
     }
 
     private void saveSessionInfoFile(final ImagePlus imp) {

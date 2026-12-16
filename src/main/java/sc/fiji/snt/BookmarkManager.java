@@ -26,7 +26,6 @@ import ij.ImagePlus;
 import ij.gui.Overlay;
 import ij.gui.PointRoi;
 import ij.gui.Roi;
-import ij.plugin.frame.RoiManager;
 import ij.process.FloatPolygon;
 import org.scijava.util.ColorRGB;
 import sc.fiji.snt.analysis.NodeStatistics;
@@ -1083,12 +1082,12 @@ public class BookmarkManager {
             jmi = new JMenuItem("From ROI Manager", IconFactory.menuIcon(IconFactory.GLYPH.LIST_ALT));
             menu.add(jmi);
             jmi.addActionListener(e -> {
-                RoiManager rm = RoiManager.getInstance2();
-                if (rm == null || rm.getCount() == 0) {
+                final List<Roi> rois = RoiConverter.getManagerRois();
+                if (rois.isEmpty()) {
                     sntui.guiUtils.error("ROI Manager is either closed or empty.");
                     return;
                 }
-                load(rm.getRoisAsArray());
+                load(rois.toArray(new Roi[0]));
                 sntui.showStatus(model.getDataList().size() + " listed bookmarks ", true);
                 recordComment("rm = ij.plugin.frame.RoiManager.getInstance2()");
                 recordCmd("load(rm.getRoisAsArray())");
@@ -2189,10 +2188,7 @@ public class BookmarkManager {
      * otherwise only the selected bookmarks are added.
      */
     public void toRoiManager() {
-        RoiManager rm = RoiManager.getInstance2();
-        if (rm == null) rm = new RoiManager();
-        for (final Roi roi : getROIs(table.getSelectedRows().length>0))
-            rm.addRoi(roi);
+        RoiConverter.addToRoiManager(getROIs(table.getSelectedRows().length>0));
     }
 
     public static List<PointRoi> getRois(final String commonLabel, final List<double[]> xyzctLocations) {

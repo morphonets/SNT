@@ -23,11 +23,11 @@
 package sc.fiji.snt.gui.cmds;
 
 import ij.gui.Roi;
-import ij.plugin.frame.RoiManager;
 import org.scijava.command.Command;
 import org.scijava.plugin.Parameter;
 import org.scijava.plugin.Plugin;
 import org.scijava.widget.NumberWidget;
+import sc.fiji.snt.analysis.RoiConverter;
 import sc.fiji.snt.seed.SeedRois;
 import sc.fiji.snt.seed.SeedOverlay;
 import sc.fiji.snt.seed.SeedPoint;
@@ -35,7 +35,7 @@ import sc.fiji.snt.seed.SeedPoint;
 import java.util.List;
 
 /**
- * Generates {@link SeedPoint}s from the contents of the {@link RoiManager}.
+ * Generates {@link SeedPoint}s from the contents of the ROI Manager.
  * One seed per area / line / point-like ROI (point ROIs expand to one seed per
  * contained point). Geometry rules and coordinate conventions live in {@link SeedRois}.
  *
@@ -68,12 +68,11 @@ public class LoadSeedsFromROIsCmd extends CommonDynamicCmd {
         super.init(true);
         if (isCanceled()) return;
 
-        final RoiManager rm = RoiManager.getInstance2();
-        if (rm == null || rm.getCount() == 0) {
+        final Roi[] rois = RoiConverter.getManagerRois().toArray(new Roi[0]);
+        if (rois.length == 0) {
             error("ROI Manager is either closed or empty.");
             return;
         }
-        final Roi[] rois = rm.getRoisAsArray();
         status("Generating seeds from " + rois.length + " ROI(s)...", false);
 
         final List<SeedPoint> seeds;

@@ -26,7 +26,6 @@ import ij.ImagePlus;
 import ij.gui.Overlay;
 import ij.gui.PointRoi;
 import ij.gui.Roi;
-import ij.plugin.frame.RoiManager;
 import net.imagej.ImgPlus;
 import org.scijava.ItemVisibility;
 import org.scijava.command.Command;
@@ -37,6 +36,7 @@ import org.scijava.plugin.Parameter;
 import org.scijava.plugin.Plugin;
 import org.scijava.widget.Button;
 import org.scijava.widget.ChoiceWidget;
+import sc.fiji.snt.analysis.RoiConverter;
 import sc.fiji.snt.BookmarkManager;
 import sc.fiji.snt.Path;
 import sc.fiji.snt.SNTUtils;
@@ -649,9 +649,7 @@ public class SomaDetectorCmd extends CommonDynamicCmd implements Interactive {
                     if (imp != null) {
                         imp.setRoi(roi);
                     } else {
-                        RoiManager rm = RoiManager.getInstance2();
-                        if (rm == null) rm = new RoiManager();
-                        rm.addRoi(roi);
+                        RoiConverter.addToRoiManager(List.of(roi));
                     }
                     status("Soma ROI created", true);
                     if (roi instanceof PointRoi && !OUTPUT_POINT_ROI.equals(outputChoice))
@@ -753,18 +751,16 @@ public class SomaDetectorCmd extends CommonDynamicCmd implements Interactive {
             status(overlay.size() + " soma ROI(s) added to overlay", true);
         } else {
             // No ImagePlus (Stream mode): mirrors the equivalent fallback in runSingleSoma()
-            RoiManager rm = RoiManager.getInstance2();
-            if (rm == null) rm = new RoiManager();
-            int added = 0;
+            final List<Roi> toAdd = new ArrayList<>();
             for (final SomaUtils.SomaResult result : results) {
                 final Roi roi = createOutputRoi(result);
                 if (roi != null) {
                     roi.setStrokeColor(colors[idx++]);
-                    rm.addRoi(roi);
-                    added++;
+                    toAdd.add(roi);
                 }
             }
-            status(added + " soma ROI(s) added to ROI Manager", true);
+            RoiConverter.addToRoiManager(toAdd);
+            status(toAdd.size() + " soma ROI(s) added to ROI Manager", true);
         }
         SNTUtils.log("Detected " + results.size() + " soma(s)");
         for (final SomaUtils.SomaResult result : results) {

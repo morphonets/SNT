@@ -188,7 +188,7 @@ public class RoiConverter {
 	 * @param paths   the collection of paths to be converted (e.g., a list of branches produced by {@link StrahlerAnalyzer}
 	 * @return a reference to the overlay holding paths
 	 */
-	public Overlay convertPaths(Overlay overlay, Collection<Path> paths) {
+	public Overlay convertPaths(Overlay overlay, final Collection<Path> paths) {
 		if (overlay == null) overlay = new Overlay();
 		return convertPaths(overlay, paths, null);
 	}
@@ -962,14 +962,108 @@ public class RoiConverter {
 	}
 
 	/**
+	 * Checks whether the ROI Manager is open.
+	 *
+	 * @return true if the ROI Manager is open
+	 */
+	public static boolean isRoiManagerOpen() {
+		return RoiManager.getInstance2() != null;
+	}
+
+	/**
+	 * Gets the number of ROIs in the ROI Manager.
+	 *
+	 * @return the ROI count, or 0 if the manager is closed
+	 */
+	public static int getRoiManagerCount() {
+		final RoiManager rm = RoiManager.getInstance2();
+		return (rm == null) ? 0 : rm.getCount();
+	}
+
+	/**
+	 * Gets all the ROIs in the ROI Manager, regardless of selection.
+	 *
+	 * @return the ROIs (empty if the manager is closed or empty)
+	 */
+	public static List<Roi> getManagerRois() {
+		final RoiManager rm = RoiManager.getInstance2();
+		return (rm == null) ? new ArrayList<>() : new ArrayList<>(Arrays.asList(rm.getRoisAsArray()));
+	}
+
+	/**
 	 * Adds ROIs to the ROI Manager, opening it if needed.
 	 *
 	 * @param rois the ROIs to be added
 	 */
-	public static void addToRoiManager(final Collection<Roi> rois) {
+	public static void addToRoiManager(final Collection<? extends Roi> rois) {
 		RoiManager rm = RoiManager.getInstance2();
 		if (rm == null) rm = new RoiManager();
 		for (final Roi roi : rois) rm.addRoi(roi);
+	}
+
+	/** Removes all ROIs from the ROI Manager (no-op if the manager is closed). */
+	public static void resetRoiManager() {
+		final RoiManager rm = RoiManager.getInstance2();
+		if (rm != null) rm.reset();
+	}
+
+	/**
+	 * Sorts the ROIs of the ROI Manager by name and displays them on the active image
+	 * (no-op if the manager is closed).
+	 *
+	 * @param labels whether ROI labels should be displayed
+	 */
+	public static void sortAndShowAll(final boolean labels) {
+		final RoiManager rm = RoiManager.getInstance2();
+		if (rm == null) return;
+		rm.runCommand("sort");
+		rm.runCommand(labels ? "show all" : "show all without labels");
+	}
+
+	/**
+	 * Makes the ROI Manager visible, displaying its ROIs on the specified image
+	 * (no-op if the manager is closed).
+	 *
+	 * @param imp the image on which ROIs are displayed
+	 */
+	public static void showRoiManager(final ImagePlus imp) {
+		final RoiManager rm = RoiManager.getInstance2();
+		if (rm == null) return;
+		rm.runCommand(imp, "Show All");
+		rm.setVisible(true);
+	}
+
+	/**
+	 * Appends the ROIs of a ROI file ({@code .roi} or {@code .zip}) to the ROI
+	 * Manager, opening it if needed.
+	 *
+	 * @param file the file to be opened
+	 * @return true if at least one ROI was added
+	 */
+	public static boolean openInRoiManager(final File file) {
+		RoiManager rm = RoiManager.getInstance2();
+		if (rm == null) rm = new RoiManager();
+		final int before = rm.getCount();
+		rm.runCommand("Open", file.getAbsolutePath());
+		return rm.getCount() > before;
+	}
+
+	/**
+	 * Saves all the ROIs of the ROI Manager to a zip file, preserving the current
+	 * selection.
+	 *
+	 * @param file the destination file
+	 * @return true if saved successfully, false otherwise (including if the manager
+	 *         is closed)
+	 */
+	public static boolean saveRoiManager(final File file) {
+		final RoiManager rm = RoiManager.getInstance2();
+		if (rm == null) return false;
+		final int[] selected = rm.getSelectedIndexes();
+		rm.deselect();
+		final boolean saved = rm.save(file.getAbsolutePath());
+		rm.setSelectedIndexes(selected);
+		return saved;
 	}
 
 	/**

@@ -23,7 +23,7 @@
 package sc.fiji.snt.gui.cmds;
 
 import ij.ImagePlus;
-import ij.plugin.frame.RoiManager;
+import ij.gui.Roi;
 import net.imagej.Dataset;
 import net.imglib2.RandomAccessibleInterval;
 import net.imglib2.type.numeric.RealType;
@@ -394,16 +394,15 @@ public class PeripathDetectorCmd extends CommonDynamicCmd {
                 // imp/roiOutput already validated up front, before detection ran - see the guard at
                 // the top of run()
                 final ImagePlus imp = snt.getImagePlus();
-                RoiManager rm = RoiManager.getInstance2();
-                if (rm == null) rm = new RoiManager();
+                final List<Roi> pointRois = new ArrayList<>();
                 for (final Map.Entry<Path, List<Detection>> entry : resultsByPath.entrySet()) {
                     final Path path = entry.getKey();
                     final String name = path.getName() + " (" + entry.getValue().size() + " maxima)";
-                    rm.addRoi(RoiConverter.toPointRoi(entry.getValue(), imp, name, path.getColor()));
+                    pointRois.add(RoiConverter.toPointRoi(entry.getValue(), imp, name, path.getColor()));
                 }
+                RoiConverter.addToRoiManager(pointRois);
                 resetUI();
-                rm.runCommand("sort");
-                rm.runCommand("show all");
+                RoiConverter.sortAndShowAll(true);
             }
         } finally {
             setStatus(null);

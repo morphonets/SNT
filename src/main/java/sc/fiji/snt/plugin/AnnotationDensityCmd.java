@@ -41,10 +41,10 @@ import org.scijava.widget.Button;
 import ij.ImagePlus;
 import ij.gui.PointRoi;
 import ij.gui.Roi;
-import ij.plugin.frame.RoiManager;
 import ij.process.FloatPolygon;
 import net.imagej.ImageJ;
 import net.imagej.display.ColorTables;
+import sc.fiji.snt.analysis.RoiConverter;
 import sc.fiji.snt.NearPoint;
 import sc.fiji.snt.Path;
 import sc.fiji.snt.SNTService;
@@ -92,7 +92,6 @@ public class AnnotationDensityCmd extends CommonDynamicCmd {
 	private Collection<Path> paths;
 
 	private ImagePlus imp;
-	private RoiManager rm;
 	private String unit;
 
 
@@ -100,13 +99,12 @@ public class AnnotationDensityCmd extends CommonDynamicCmd {
 	private void init() {
 		super.init(true);
 		imp = snt.getImagePlus();
-		rm = RoiManager.getInstance();
 		final MutableModuleItem<String> mItem = getInfo().getMutableInput("roiSource", String.class);
 		final List<String> choices = new ArrayList<>(4);
 		if ((!snt.isStreamMode() || snt.isMaterializedCrop()) && (imp != null && imp.getRoi() != null)) choices.add("Active ROI");
 		if (ui.getBookmarkManager().getCount() > 0) choices.add("Bookmarked locations");
 		if ((!snt.isStreamMode() || snt.isMaterializedCrop()) && (imp != null && imp.getOverlay() != null)) choices.add("Image overlay");
-		if (rm != null) choices.add("ROI Manager");
+		if (RoiConverter.isRoiManagerOpen()) choices.add("ROI Manager");
 		if (choices.isEmpty()) {
 			abort();
 		} else {
@@ -199,7 +197,7 @@ public class AnnotationDensityCmd extends CommonDynamicCmd {
 
 		if (addToManager && matchedPoints > 0) {
 
-			if (rm == null) rm = new RoiManager();
+			final List<Roi> newRois = new ArrayList<>();
 			final int channel = (imp ==null) ? 1 : imp.getC();
 			final int frame = (imp ==null) ? 1 : imp.getT();
 			pathsToPoints.forEach((path, listOfPoints) -> {
@@ -218,10 +216,10 @@ public class AnnotationDensityCmd extends CommonDynamicCmd {
 						newRoi.addPoint(imp, pic.x, pic.y);
 					}
 				});
-				rm.addRoi(newRoi);
+				newRois.add(newRoi);
 			});
-			rm.runCommand(imp, "Show All");
-			rm.setVisible(true);
+			RoiConverter.addToRoiManager(newRois);
+			RoiConverter.showRoiManager(imp);
 		}
 
 		if (matchedPoints == 0 && roiSource.contains("Active") && imp != null && imp.getRoi() == null)
@@ -250,11 +248,11 @@ public class AnnotationDensityCmd extends CommonDynamicCmd {
 			}
 			return assemblePointRoiList(imp.getOverlay().iterator(), "Image overlay");
 		} else if (roiSource.toLowerCase().contains("manager")) {
-			if (rm == null) {
+			if (!RoiConverter.isRoiManagerOpen()) {
 				error("Roi Manager is not available. " + MSG);
 				return null;
 			}
-			return assemblePointRoiList(rm.iterator(), "Roi Manager");
+			return assemblePointRoiList(RoiConverter.getManagerRois().iterator(), "Roi Manager");
 		}  else if (roiSource.toLowerCase().contains("bookmark")) {
 			if (ui.getBookmarkManager().getCount() < 1) {
 				//ui.selectTab("Bookmarks");

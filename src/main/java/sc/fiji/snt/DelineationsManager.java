@@ -25,7 +25,6 @@ package sc.fiji.snt;
 import ij.ImagePlus;
 import ij.gui.Roi;
 import ij.gui.ShapeRoi;
-import ij.plugin.frame.RoiManager;
 import net.imagej.ImgPlus;
 import net.imglib2.Cursor;
 import net.imglib2.RandomAccess;
@@ -775,19 +774,18 @@ public class DelineationsManager {
         jmi = new JMenuItem("From ROI Manager's ROIs...", IconFactory.menuIcon(IconFactory.GLYPH.LIST_ALT));
         menu.add(jmi);
         jmi.addActionListener(e -> {
-            final RoiManager rm = RoiManager.getInstance2();
-            if (rm == null || rm.getCount() == 0) {
+            final List<Roi> allRois = RoiConverter.getManagerRois();
+            if (allRois.isEmpty()) {
                 sntui.guiUtils.error("The ROI Manager is either closed or empty.");
                 return;
             }
-            final Roi[] allRois = rm.getRoisAsArray();
-            final List<Roi> rois = Arrays.stream(allRois).filter(Roi::isArea).toList();
+            final List<Roi> rois = allRois.stream().filter(Roi::isArea).toList();
             if (rois.isEmpty()) {
                 sntui.guiUtils.error("The ROI Manager does not contain area ROIs. "
                         + "Delineations require closed regions (polygons, ovals, freehand/traced areas, etc.).");
                 return;
             }
-            final int skipped = allRois.length - rois.size();
+            final int skipped = allRois.size() - rois.size();
             if (skipped > 0) {
                 SNTUtils.log("Delineations: skipped " + skipped + " non-area ROI(s) from ROI Manager");
             }
@@ -1255,11 +1253,7 @@ public class DelineationsManager {
 
     private void toRoiManager(final List<Roi> rois) {
         if (noAssignmentsExistError()) return;
-        if (!rois.isEmpty()) {
-            RoiManager rm = RoiManager.getInstance2();
-            if (rm == null) rm = new RoiManager();
-            for (final Roi roi : rois) rm.addRoi(roi);
-        }
+        RoiConverter.addToRoiManager(rois);
     }
 
     private void removeDelineationColorsFromAllPaths(final boolean removeLabelsToo) {
