@@ -25,7 +25,6 @@ package sc.fiji.snt.plugin;
 import ij.ImagePlus;
 import ij.gui.Overlay;
 import ij.gui.Roi;
-import ij.plugin.frame.RoiManager;
 import net.imagej.ImageJ;
 import org.scijava.app.StatusService;
 import org.scijava.command.Command;
@@ -40,6 +39,7 @@ import sc.fiji.snt.analysis.RoiConverter;
 import sc.fiji.snt.SNTUtils;
 import sc.fiji.snt.gui.GuiUtils;
 
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -182,16 +182,9 @@ public class ROIExporterCmd implements Command {
 			return;
 		}
 
-		RoiManager rm = RoiManager.getInstance2();
-		if (rm == null) rm = new RoiManager();
-		else if (discardExisting) rm.reset();
-		// Prefs.showAllSliceOnly = !plugin.is2D();
-		// rm.setEditMode(plugin.getImagePlus(), false);
-		for (final Roi roi : overlay.toArray())
-			rm.addRoi(roi);
-		rm.runCommand("sort");
-		// rm.setEditMode(plugin.getImagePlus(), true);
-		rm.runCommand("show all without labels");
+		if (discardExisting) RoiConverter.resetRoiManager();
+		RoiConverter.addToRoiManager(Arrays.asList(overlay.toArray()));
+		RoiConverter.sortAndShowAll(false);
 		statusService.clearStatus();
 
 		if (warningsExist) {

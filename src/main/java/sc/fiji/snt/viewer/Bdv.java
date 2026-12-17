@@ -442,6 +442,7 @@ public class Bdv extends AbstractBigViewer {
                 cp.removeCard("SNT Controls");
                 cp.addCard("SNT Controls", sntControlsCard, true);
             }
+            readdResolutionLevelsCard(cp);
             // The unmixing card can be wider than Scene Controls: size the card panel for the widest of them
             resizeCardPanelsAsNeeded(sceneControlsCard, unmixingPanel);
         });
@@ -625,6 +626,15 @@ public class Bdv extends AbstractBigViewer {
     @Override
     protected bdv.viewer.SynchronizedViewerState getViewerState() {
         return (viewerPanel == null) ? null : viewerPanel.state();
+    }
+
+    @Override
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    protected void addSceneSource(final bdv.viewer.Source<?> source, final double min, final double max) {
+        if (bdvHandle == null) throw new IllegalStateException("The viewer is not open");
+        final BdvStackSource<?> added = BdvFunctions.show((bdv.viewer.Source) source, 1,
+                BdvOptions.options().addTo(bdvHandle));
+        added.setDisplayRange(min, max);
     }
 
     @Override
@@ -1094,6 +1104,7 @@ public class Bdv extends AbstractBigViewer {
         if (cp != null) {
             cp.addCard("Scene Controls", sceneControls = sceneControlsCard = buildSceneControlToolbar(), true);
             cp.addCard("SNT Controls", sntControls = sntControlsCard = sntAnnotationsCard(actions), true);
+            addResolutionLevelsCard(cp, actions);
             installFileDrop(cp);
             collapseGroupsCard(cp);
             SwingUtilities.invokeLater(() -> {

@@ -26,7 +26,6 @@ import ij.ImagePlus;
 import ij.gui.Overlay;
 import ij.gui.PointRoi;
 import ij.gui.Roi;
-import ij.plugin.frame.RoiManager;
 import ij.process.FloatPolygon;
 import org.scijava.util.ColorRGB;
 import sc.fiji.snt.analysis.NodeStatistics;
@@ -1083,12 +1082,12 @@ public class BookmarkManager {
             jmi = new JMenuItem("From ROI Manager", IconFactory.menuIcon(IconFactory.GLYPH.LIST_ALT));
             menu.add(jmi);
             jmi.addActionListener(e -> {
-                RoiManager rm = RoiManager.getInstance2();
-                if (rm == null || rm.getCount() == 0) {
+                final List<Roi> rois = RoiConverter.getManagerRois();
+                if (rois.isEmpty()) {
                     sntui.guiUtils.error("ROI Manager is either closed or empty.");
                     return;
                 }
-                load(rm.getRoisAsArray());
+                load(rois.toArray(new Roi[0]));
                 sntui.showStatus(model.getDataList().size() + " listed bookmarks ", true);
                 recordComment("rm = ij.plugin.frame.RoiManager.getInstance2()");
                 recordCmd("load(rm.getRoisAsArray())");
@@ -1962,6 +1961,29 @@ public class BookmarkManager {
     }
 
     /**
+     * Adds the markers of a CSV file to the existing ones. Unlike {@link #load(File)}, coordinates need not be in
+     * world units, and the file may be a plain table of positions (X, Y and optionally Z or Slice columns, as in the
+     * results of Fiji's Point Tool): label, color, C, T and size are filled in if absent
+     *
+     * @param file         the CSV file
+     * @param toWorld      converts the {x, y, z} of the file to world coordinates, or null if they already are
+     * @param defaultColor the color of markers without one in the file, or null for the viewer default
+     * @return the number of markers added
+     * @throws IOException if the file could not be read or has no X and Y columns
+     */
+    public int append(final File file, final java.util.function.UnaryOperator<double[]> toWorld,
+                      final Color defaultColor) throws IOException {
+        final List<Bookmark> imported = model.readFromFile(file.getAbsolutePath(), toWorld);
+        for (final Bookmark b : imported) {
+            b.label = model.getUniqueLabel(b.label);
+            if (b.getColor() == null && defaultColor != null) b.setColor(defaultColor);
+            model.getDataList().add(b);
+        }
+        addBatchFinish();
+        return imported.size();
+    }
+
+    /**
      * @param filePathOrURL local path or remote URL (e.g. {@code https://.../markers.csv}) to a CSV
      *                      file with the same layout expected by {@link #load(File)}.
      * @return true if bookmarks were loaded successfully, false otherwise.
@@ -2166,10 +2188,7 @@ public class BookmarkManager {
      * otherwise only the selected bookmarks are added.
      */
     public void toRoiManager() {
-        RoiManager rm = RoiManager.getInstance2();
-        if (rm == null) rm = new RoiManager();
-        for (final Roi roi : getROIs(table.getSelectedRows().length>0))
-            rm.addRoi(roi);
+        RoiConverter.addToRoiManager(getROIs(table.getSelectedRows().length>0));
     }
 
     public static List<PointRoi> getRois(final String commonLabel, final List<double[]> xyzctLocations) {
@@ -2477,12 +2496,26 @@ class BookmarkModel extends AbstractTableModel {
      *                      misinterpreted as world coordinates.
      */
     void populateFromFile(final String filePathOrURL) throws IOException {
+        setDataList(readFromFile(filePathOrURL, null));
+    }
+
+    /**
+     * Reads bookmarks from a CSV file, with the layout described in {@link #populateFromFile(String)}. Missing
+     * columns are filled in with defaults (label, color, C, T, size)
+     *
+     * @param toWorld if not null, converts the {x, y, z} of the file to world coordinates. In this case a missing Z
+     *                column is tolerated: Z is then read from a "Slice" column (1-based, as in the results of
+     *                Fiji's Point Tool) or set to 0
+     */
+    List<Bookmark> readFromFile(final String filePathOrURL, final java.util.function.UnaryOperator<double[]> toWorld)
+            throws IOException {
         final SNTTable table = new SNTTable(filePathOrURL);
         int tagIdx = table.findColumnIndex(HEADER[0]);
         final int lIdx    = table.findColumnIndex(HEADER[1]);
         final int xIdx    = table.findColumnIndex(HEADER[2]);
         final int yIdx    = table.findColumnIndex(HEADER[3]);
         final int zIdx    = table.findColumnIndex(HEADER[4]);
+        final int sliceIdx = (zIdx == -1 && toWorld != null) ? table.findColumnIndex("Slice") : -1;
         // Look up C/T/Size regardless of mode: older single-mode CSVs (classic: no Size; viewer: no C/T)
         // simply won't have the missing column, and findColumnIndex() returning -1 for it is already
         // handled below by defaulting the value, exactly as before this method stopped mode-gating the lookup
@@ -2490,7 +2523,7 @@ class BookmarkModel extends AbstractTableModel {
         final int tIdx    = table.findColumnIndex(HEADER[6]);
         final int sizeIdx = table.findColumnIndex(HEADER[7]);
 
-        if (xIdx == -1 || yIdx == -1 || zIdx == -1)
+        if (xIdx == -1 || yIdx == -1 || (zIdx == -1 && toWorld == null))
             throw new IOException("Unexpected column header(s) in CSV file.");
         final List<Bookmark> dataList = new ArrayList<>();
         for (int i = 0; i < table.getRowCount(); i++) {
@@ -2506,12 +2539,19 @@ class BookmarkModel extends AbstractTableModel {
             }
             // X/Y/Z cells are typed Double/Long/String depending on how the CSV was parsed;
             // SNTTable.asDouble() coerces any of those instead of an unguarded (double) cast
-            final double x = SNTTable.asDouble(table.get(xIdx, i));
-            final double y = SNTTable.asDouble(table.get(yIdx, i));
-            final double z = SNTTable.asDouble(table.get(zIdx, i));
+            double x = SNTTable.asDouble(table.get(xIdx, i));
+            double y = SNTTable.asDouble(table.get(yIdx, i));
+            double z = (zIdx != -1) ? SNTTable.asDouble(table.get(zIdx, i))
+                    : (sliceIdx != -1) ? SNTTable.asDouble(table.get(sliceIdx, i)) - 1 : 0;
             if (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)) {
                 SNTUtils.log("Row " + (i + 1) + ": non-finite coordinate; skipped");
                 continue;
+            }
+            if (toWorld != null) {
+                final double[] w = toWorld.apply(new double[] { x, y, z });
+                x = w[0];
+                y = w[1];
+                z = w[2];
             }
             final String label = SNTTable.asString((lIdx != -1) ? table.get(lIdx, i) : null,
                     String.format("Marker%03d", i + 1));
@@ -2527,7 +2567,7 @@ class BookmarkModel extends AbstractTableModel {
             }
             dataList.add(b);
         }
-        setDataList(dataList);
+        return dataList;
     }
 
     void removeRow(final int row) {

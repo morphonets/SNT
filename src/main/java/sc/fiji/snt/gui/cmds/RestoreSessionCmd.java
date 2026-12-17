@@ -25,7 +25,6 @@ package sc.fiji.snt.gui.cmds;
 import ij.ImagePlus;
 import ij.gui.Overlay;
 import ij.gui.Roi;
-import ij.plugin.frame.RoiManager;
 import org.scijava.ItemVisibility;
 import org.scijava.command.Command;
 import org.scijava.io.IOService;
@@ -240,11 +239,9 @@ public class RestoreSessionCmd extends CommonDynamicCmd {
             }
 
             // ROI Manager
-            RoiManager rm = RoiManager.getInstance2();
-            if (rm == null) rm = new RoiManager();
             final File rmROIs = new File(roisDir, "ROIs-RM.zip");
             if (rmROIs.exists()) {
-                if (rm.open(rmROIs.getAbsolutePath())) {
+                if (RoiConverter.openInRoiManager(rmROIs)) {
                     SNTUtils.log("Restored ROI Manager ROIs");
                     successes++;
                 } else {

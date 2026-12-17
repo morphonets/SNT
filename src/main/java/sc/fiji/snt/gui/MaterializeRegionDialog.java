@@ -60,6 +60,8 @@ public class MaterializeRegionDialog extends JDialog {
 	private static final String SIZE_AUTO_ALL = "Auto-bounds: All paths";
 	private static final String SIZE_AUTO_SELECTED = "Auto-bounds: Selected paths";
 	private static final String SIZE_OTHER = "Other...";
+	// Viewers that are not linked to an SNT session: the whole volume at the selected resolution level
+	private static final String SIZE_FULL = "Full volume";
 
 	private static final String PREF_SIZE_CHOICE = "mrd.sizechoice";
 	private static final String PREF_SIZE_X = "mrd.xsize";
@@ -116,6 +118,11 @@ public class MaterializeRegionDialog extends JDialog {
 	private BoundingBox selectedPathsBox;
 
 	private final JComboBox<String> scopeCombo;
+	private final JComboBox<String> levelCombo;
+	// Set while levelCombo is being repopulated, so that its listener is ignored
+	private boolean updatingLevels;
+	// The level that the size fields currently refer to
+	private int currentLevel;
 	private final JComboBox<String> sizeCombo;
 	private final JButton pickButton;
 	// Set by pickButton: the dialog hides itself so that the viewer can take input
@@ -156,8 +163,15 @@ public class MaterializeRegionDialog extends JDialog {
 				"To materialize a different channel, first make it the current source in the viewer, then reopen " +
 				"this dialog. All sources are assumed to share the same voxel grid.");
 
+		levelCombo = new JComboBox<>();
+		levelCombo.setToolTipText("<HTML><div WIDTH=500>The resolution level to read the region from. Coarser levels "
+				+ "need much less memory, so that a larger region (or the whole volume) can be processed in memory. "
+				+ "Dimensions are in pixels of the selected level. The level is recorded in the image, so that "
+				+ "items derived from it (ROIs, masks) can be mapped to other levels.");
+
 		final List<String> sizeItems = new ArrayList<>();
 		if (!standalone) sizeItems.addAll(List.of(SIZE_AUTO_ALL, SIZE_AUTO_SELECTED));
+		else if (backend.volumeBox() != null) sizeItems.add(SIZE_FULL);
 		sizeItems.addAll(SIZE_PRESETS.keySet());
 		sizeItems.add(SIZE_OTHER);
 		sizeCombo = new JComboBox<>(sizeItems.toArray(new String[0]));
@@ -186,6 +200,7 @@ public class MaterializeRegionDialog extends JDialog {
 			sizeCombo.removeItem(SIZE_AUTO_SELECTED);
 		}
 		restoreChoices();
+		populateLevels();
 
 		okButton = new JButton("Materialize");
 		okButton.addActionListener(e -> {
@@ -205,7 +220,11 @@ public class MaterializeRegionDialog extends JDialog {
 			dispose();
 		});
 
-		scopeCombo.addActionListener(e -> updateEstimate());
+		scopeCombo.addActionListener(e -> {
+			populateLevels();
+			updateEstimate();
+		});
+		levelCombo.addActionListener(e -> levelChoiceChanged());
 		sizeCombo.addActionListener(e -> sizeChoiceChanged());
 		pickButton.addActionListener(e -> {
 			if (isPathInProgress()) {
@@ -278,6 +297,10 @@ public class MaterializeRegionDialog extends JDialog {
 		c.fill = GridBagConstraints.HORIZONTAL;
 		c.weightx = 1;
 
+		if (levelCombo.getItemCount() > 1) {
+			add(section("Resolution Level", levelCombo, null), c);
+			c.gridy++;
+		}
 		final JPanel sizeRow = new JPanel(new BorderLayout(4, 0));
 		sizeRow.add(sizeCombo, BorderLayout.CENTER);
 		sizeRow.add(pickButton, BorderLayout.EAST);
@@ -312,7 +335,10 @@ public class MaterializeRegionDialog extends JDialog {
 			return "<HTML><div WIDTH=500><p>The region is read at full resolution into memory as a new image. "
 					+ "Select the region with Select in viewer, or define its dimensions and center "
 					+ "numerically. With several sources, all of them can be read as the channels of a single "
-					+ "image: they are assumed to share the same voxel grid.</p>";
+					+ "image: they are assumed to share the same voxel grid.</p>"
+					+ "<p>The Resolution Level sets which level of the pyramid is read (0 is full resolution). "
+					+ "Dimensions are then in pixels of that level, and the level is recorded in the image. Full "
+					+ "volume reads the whole level: raise the level until it fits in memory.</p>";
 		}
 		return "<HTML><div WIDTH=500><p>"
 				+ "Only the channel (and time point) currently being traced is materialized. To crop <i>all</i> "
@@ -367,7 +393,7 @@ public class MaterializeRegionDialog extends JDialog {
 	}
 
 	private void applyPickedRegion(final BoundingBox box) {
-		final Calibration cal = backend.calibration();
+		final Calibration cal = backend.calibration(level());
 		final PointInImage o = box.origin();
 		final PointInImage e = box.originOpposite();
 		updatingEstimate = true; // one estimate once all fields are set, see updateEstimate()
@@ -388,6 +414,49 @@ public class MaterializeRegionDialog extends JDialog {
 		updateEstimate();
 	}
 
+	/** @return the selected resolution level (0 is full resolution) */
+	private int level() {
+		return Math.max(0, levelCombo.getSelectedIndex());
+	}
+
+	// The levels available depend on the scope: with several sources, only those that all of them share
+	private void populateLevels() {
+		final int previous = level();
+		final int n = backend.numLevels((String) scopeCombo.getSelectedItem());
+		updatingLevels = true;
+		try {
+			levelCombo.removeAllItems();
+			for (int l = 0; l < n; l++) {
+				levelCombo.addItem(ViewerMaterializer.levelLabel(l, backend.downsampling(l)));
+			}
+			levelCombo.setSelectedIndex(Math.min(previous, n - 1));
+		} finally {
+			updatingLevels = false;
+		}
+		currentLevel = level();
+	}
+
+	private void levelChoiceChanged() {
+		if (updatingLevels) return;
+		final int newLevel = level();
+		if (newLevel == currentLevel) return;
+		// A region defined in pixels (e.g., picked in the viewer) keeps its extent in world units. Presets
+		// are not rescaled: they are, by definition, a number of pixels
+		if (SIZE_OTHER.equals(sizeCombo.getSelectedItem())) {
+			final double[] oldF = backend.downsampling(currentLevel);
+			final double[] newF = backend.downsampling(newLevel);
+			updatingEstimate = true; // one estimate once all fields are set, see updateEstimate()
+			try {
+				for (int d = 0; d < 3; d++)
+					sizeFields.setValue(d, Math.max(1, Math.round(sizeFields.getValue(d, 0) * oldF[d] / newF[d])));
+			} finally {
+				updatingEstimate = false;
+			}
+		}
+		currentLevel = newLevel;
+		updateEstimate();
+	}
+
 	private void sizeChoiceChanged() {
 		final String choice = (String) sizeCombo.getSelectedItem();
 		final boolean isOther = SIZE_OTHER.equals(choice);
@@ -399,7 +468,7 @@ public class MaterializeRegionDialog extends JDialog {
 			sizeFields.setValue(2, preset[2]);
 		}
 		final boolean autoBounds = SIZE_AUTO_ALL.equals(choice) || SIZE_AUTO_SELECTED.equals(choice);
-		centerCombo.setEnabled(!autoBounds);
+		centerCombo.setEnabled(!autoBounds && !SIZE_FULL.equals(choice));
 		// setSelectedItem(...) only fires centerCombo's own listener (which itself calls
 		// centerChoiceChanged()) if the selection actually changes; call it explicitly only in the
 		// cases where that won't happen, so a single choice change never triggers two
@@ -418,7 +487,7 @@ public class MaterializeRegionDialog extends JDialog {
 	}
 
 	private void updateEstimate() {
-		if (updatingEstimate) return; // see field javadoc: setValue(...) below re-fires this listener
+		if (updatingEstimate) return; // see field Javadoc: setValue(...) below re-fires this listener
 		updatingEstimate = true;
 		try {
 			final StringBuilder error = new StringBuilder();
@@ -435,10 +504,10 @@ public class MaterializeRegionDialog extends JDialog {
 			// the dialog could show/allow a region that either overstates the real result (partial
 			// overlap - the estimate here would show the full requested size, not the smaller actual
 			// one) or fails only after the user commits (no overlap at all)
-			final Calibration cal = backend.calibration();
+			final Calibration cal = backend.calibration(level());
 			final SNT.VoxelBounds voxelBounds;
 			try {
-				voxelBounds = backend.resolveVoxelBounds(box, cal, (String) scopeCombo.getSelectedItem());
+				voxelBounds = backend.resolveVoxelBounds(box, cal, (String) scopeCombo.getSelectedItem(), level());
 			} catch (final IllegalStateException | IllegalArgumentException ex) {
 				setStatus(ex.getMessage(), GuiUtils.Notices.PendingNotice.ERROR);
 				okButton.setEnabled(false);
@@ -454,7 +523,8 @@ public class MaterializeRegionDialog extends JDialog {
 			// it back would feed the padded size into the next pass as if it were the new input,
 			// adding padding again on top of padding, forever!!
 			final String sizeChoice = (String) sizeCombo.getSelectedItem();
-			final boolean autoBoundsSize = SIZE_AUTO_ALL.equals(sizeChoice) || SIZE_AUTO_SELECTED.equals(sizeChoice);
+			final boolean autoBoundsSize = SIZE_AUTO_ALL.equals(sizeChoice) || SIZE_AUTO_SELECTED.equals(sizeChoice)
+					|| SIZE_FULL.equals(sizeChoice);
 			if (autoBoundsSize) {
 				sizeFields.setValue(0, width);
 				sizeFields.setValue(1, height);
@@ -477,11 +547,13 @@ public class MaterializeRegionDialog extends JDialog {
 			// fit. Small XY: e.g. a single-node selection with no padding resolves to a valid but 1-2 px
 			// cube - technically correct but unlikely to provide useful editing context. Z is deliberately not checked
 			final List<String> notes = new ArrayList<>();
-			if (voxelBounds.clamped()) notes.add("reached the loaded data's edge");
+			// The box of the full volume coincides with the edge of the data by definition
+			if (voxelBounds.clamped() && !SIZE_FULL.equals(sizeChoice)) notes.add("reached the loaded data's edge");
 			if (width < MIN_USEFUL_XY_PX || height < MIN_USEFUL_XY_PX) {
 				notes.add("XY smaller than " + MIN_USEFUL_XY_PX + " px; may be too small for useful editing context");
 			}
-			final String dimsMsg = String.format("Estimated crop: %dx%dx%d px%s", width, height, depth,
+			final String dimsMsg = String.format("Estimated crop: %dx%dx%d px%s%s", width, height, depth,
+					(level() > 0) ? " at level " + level() : "",
 					notes.isEmpty() ? "" : " (" + String.join("; ", notes) + ")");
 			final int type = notes.isEmpty() ? -1 : GuiUtils.Notices.PendingNotice.INFO;
 			if (bytesNeeded < 0) {
@@ -535,10 +607,18 @@ public class MaterializeRegionDialog extends JDialog {
 	 * @return the resolved box, or {@code null} if the current configuration is invalid
 	 */
 	private BoundingBox resolveBoundingBox(final StringBuilder errorOut) {
-		final Calibration cal = backend.calibration();
+		final Calibration cal = backend.calibration(level());
 		final String sizeChoice = (String) sizeCombo.getSelectedItem();
 		final BoundingBox box;
-		if (SIZE_AUTO_ALL.equals(sizeChoice) || SIZE_AUTO_SELECTED.equals(sizeChoice)) {
+		if (SIZE_FULL.equals(sizeChoice)) {
+			final BoundingBox volume = backend.volumeBox();
+			if (volume == null) {
+				errorOut.append("The extent of the volume is not available.");
+				return null;
+			}
+			box = volume.clone();
+			box.setSpacing(cal.pixelWidth, cal.pixelHeight, cal.pixelDepth, cal.getUnit());
+		} else if (SIZE_AUTO_ALL.equals(sizeChoice) || SIZE_AUTO_SELECTED.equals(sizeChoice)) {
 			final boolean fromSelection = SIZE_AUTO_SELECTED.equals(sizeChoice);
 			final BoundingBox cached = fromSelection ? selectedPathsBox() : allPathsBox();
 			if (cached == null) {
@@ -637,7 +717,9 @@ public class MaterializeRegionDialog extends JDialog {
 		backend.set("mrd.ypad", "" + paddingFields.getValue(1, 10));
 		backend.set("mrd.zpad", "" + paddingFields.getValue(2, 10));
 		backend.setFast(fastMaterializationCheckBox.isSelected());
-		backend.set(PREF_SIZE_CHOICE, (String) sizeCombo.getSelectedItem());
+		// Not remembered: the volume may not fit in memory at the level that is selected next time
+		if (!SIZE_FULL.equals(sizeCombo.getSelectedItem()))
+			backend.set(PREF_SIZE_CHOICE, (String) sizeCombo.getSelectedItem());
 		if (SIZE_OTHER.equals(sizeCombo.getSelectedItem())) {
 			backend.set(PREF_SIZE_X, "" + sizeFields.getValue(0, 512));
 			backend.set(PREF_SIZE_Y, "" + sizeFields.getValue(1, 512));
@@ -680,6 +762,14 @@ public class MaterializeRegionDialog extends JDialog {
 		return SCOPE_ALL_SOURCES.equals(scopeCombo.getSelectedItem());
 	}
 
+	/**
+	 * @return the resolution level to read the region from (0 is full resolution). Only valid if
+	 *         {@link #succeeded()}
+	 */
+	public int getLevel() {
+		return level();
+	}
+
 	/** @return whether "Fast materialization" is selected */
 	public boolean isFastMaterialization() {
 		return fastMaterializationCheckBox.isSelected();
@@ -711,13 +801,25 @@ public class MaterializeRegionDialog extends JDialog {
 
 		Calibration calibration();
 
+		/** @return the calibration of a resolution level (0 is full resolution) */
+		Calibration calibration(int level);
+
+		/** @return the number of resolution levels available for a scope */
+		int numLevels(String scope);
+
+		/** @return the extent of the volume in world (calibrated) units, or null if unknown or not applicable */
+		BoundingBox volumeBox();
+
+		/** @return how much coarser a level is than full resolution, along each axis (x, y, z) */
+		double[] downsampling(int level);
+
 		boolean isPathInProgress();
 
 		Collection<Path> allPaths();
 
 		Collection<Path> selectedPaths();
 
-		SNT.VoxelBounds resolveVoxelBounds(BoundingBox box, Calibration cal, String scope);
+		SNT.VoxelBounds resolveVoxelBounds(BoundingBox box, Calibration cal, String scope, int level);
 
 		long estimateBytes(long width, long height, long depth, String scope);
 
@@ -771,6 +873,26 @@ public class MaterializeRegionDialog extends JDialog {
 			}
 
 			@Override
+			public Calibration calibration(final int level) {
+				return plugin.getCalibration();
+			}
+
+			@Override
+			public int numLevels(final String scope) {
+				return 1;
+			}
+
+			@Override
+			public BoundingBox volumeBox() {
+				return null;
+			}
+
+			@Override
+			public double[] downsampling(final int level) {
+				return new double[] { 1, 1, 1 };
+			}
+
+			@Override
 			public boolean isPathInProgress() {
 				final AbstractBigViewer viewer = viewer();
 				return plugin.isPathInProgress() || (viewer != null && viewer.isPathInProgress());
@@ -787,7 +909,8 @@ public class MaterializeRegionDialog extends JDialog {
 			}
 
 			@Override
-			public SNT.VoxelBounds resolveVoxelBounds(final BoundingBox box, final Calibration cal, final String scope) {
+			public SNT.VoxelBounds resolveVoxelBounds(final BoundingBox box, final Calibration cal, final String scope,
+					final int level) {
 				return plugin.resolveVoxelBounds(box, cal, SCOPE_SECONDARY.equals(scope));
 			}
 
@@ -865,6 +988,26 @@ public class MaterializeRegionDialog extends JDialog {
 			}
 
 			@Override
+			public Calibration calibration(final int level) {
+				return ViewerMaterializer.calibration(viewer, level);
+			}
+
+			@Override
+			public int numLevels(final String scope) {
+				return ViewerMaterializer.numLevels(viewer, SCOPE_ALL_SOURCES.equals(scope));
+			}
+
+			@Override
+			public BoundingBox volumeBox() {
+				return viewer.getBoundingBox();
+			}
+
+			@Override
+			public double[] downsampling(final int level) {
+				return viewer.getDownsamplingFactors(-1, level);
+			}
+
+			@Override
 			public boolean isPathInProgress() {
 				return viewer.isPathInProgress();
 			}
@@ -880,8 +1023,9 @@ public class MaterializeRegionDialog extends JDialog {
 			}
 
 			@Override
-			public SNT.VoxelBounds resolveVoxelBounds(final BoundingBox box, final Calibration cal, final String scope) {
-				return ViewerMaterializer.resolveVoxelBounds(viewer, box, SCOPE_ALL_SOURCES.equals(scope));
+			public SNT.VoxelBounds resolveVoxelBounds(final BoundingBox box, final Calibration cal, final String scope,
+					final int level) {
+				return ViewerMaterializer.resolveVoxelBounds(viewer, box, SCOPE_ALL_SOURCES.equals(scope), level);
 			}
 
 			@Override

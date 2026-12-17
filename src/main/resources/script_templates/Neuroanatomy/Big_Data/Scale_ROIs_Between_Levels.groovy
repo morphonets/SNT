@@ -19,7 +19,7 @@
  * Usage:   Draw/load ROIs on an image of the 'from' level (e.g., an overview exported from the file) and add them to
  *          the ROI Manager. Then run this script, choosing the dataset (or pasting its URL) and the two levels.
  *          Single-level datasets (e.g., TIFF) have only level 0. C,Z,T positions assigned
- *          to ROIs are preserved. Text, image and arrow ROIs are skipped
+ *          to ROIs are kept (Z is mapped between levels). Text, image and arrow ROIs are skipped
  *
  * @see     Locations_Montage.groovy, to crop locations from a file on disk
  */

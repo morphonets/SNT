@@ -23,7 +23,7 @@
 package sc.fiji.snt.gui.cmds;
 
 import ij.ImagePlus;
-import ij.plugin.frame.RoiManager;
+import ij.gui.Roi;
 import net.imagej.ImgPlus;
 import net.imglib2.type.numeric.RealType;
 import org.scijava.command.Command;
@@ -291,16 +291,15 @@ public class LabelProximityDetectorCmd extends CommonDynamicCmd {
             } else {
                 // imp/roiOutput already validated up front, before detection ran
                 final ImagePlus imp = snt.getImagePlus();
-                RoiManager rm = RoiManager.getInstance2();
-                if (rm == null) rm = new RoiManager();
+                final List<Roi> pointRois = new ArrayList<>();
                 for (final Map.Entry<String, List<Detection>> entry : resultsByPathAndLabel.entrySet()) {
                     final String name = entry.getKey() + " (" + entry.getValue().size() + " contacts)";
                     final Path refPath = entry.getValue().getFirst().path;
-                    rm.addRoi(RoiConverter.toPointRoi(entry.getValue(), imp, name, refPath.getColor()));
+                    pointRois.add(RoiConverter.toPointRoi(entry.getValue(), imp, name, refPath.getColor()));
                 }
+                RoiConverter.addToRoiManager(pointRois);
                 resetUI();
-                rm.runCommand("sort");
-                rm.runCommand("show all");
+                RoiConverter.sortAndShowAll(true);
             }
         } finally {
             // Restore each Path's original canvasOffset/spacing only now that all output (bookmarks/

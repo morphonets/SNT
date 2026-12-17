@@ -22,10 +22,7 @@
 
 package sc.fiji.snt.util;
 
-import ij.CompositeImage;
-import ij.IJ;
-import ij.ImagePlus;
-import ij.ImageStack;
+import ij.*;
 import ij.gui.ImageCanvas;
 import ij.gui.ImageWindow;
 import ij.gui.Roi;
@@ -1176,16 +1173,85 @@ public class ImpUtils {
     private static final String CROP_VOXEL_MIN_KEY = "snt.crop.voxelMin";
     private static final String CROP_CHANNEL_KEY = "snt.crop.channel";
     private static final String CROP_FRAME_KEY = "snt.crop.frame";
+    private static final String CROP_LEVEL_KEY = "snt.crop.level";
+    private static final String CROP_DOWNSAMPLING_KEY = "snt.crop.downsampling";
     private static final String CROP_VERSION = "1";
+    // Only written for crops of a resolution level other than 0, so that SNT versions that are unaware of
+    // levels reject (and do not misplace) such crops
+    private static final String CROP_VERSION_LEVELS = "2";
 
     /**
      * The position of a materialized crop in the streamed source it was read from.
      *
-     * @param voxelMin the minimum voxel index of the crop in the source's own grid (x, y, z)
-     * @param channel  the (1-based) source channel
-     * @param frame    the (1-based) source frame
+     * @param voxelMin    the minimum voxel index of the crop in the grid of the resolution level it was read from
+     *                    (x, y, z)
+     * @param channel     the (1-based) source channel
+     * @param frame       the (1-based) source frame
+     * @param level       the resolution level the crop was read from (0 is full resolution)
+     * @param downsampling how much coarser that level is than full resolution, along each axis (x, y, z). All 1
+     *                    for level 0
      */
-    public record CropMetadata(long[] voxelMin, int channel, int frame) {}
+    public record CropMetadata(long[] voxelMin, int channel, int frame, int level, double[] downsampling) {
+
+        /**
+         * The grid of the whole volume at a resolution level (the origin being the first voxel), e.g., as the
+         * target of {@link sc.fiji.snt.analysis.RoiConverter#scale(Roi, CropMetadata, CropMetadata)}
+         *
+         * @param level        the resolution level (0 is full resolution)
+         * @param downsampling how much coarser that level is than full resolution, along each axis (x, y, z)
+         * @return the metadata
+         */
+        public static CropMetadata ofLevel(final int level, final double[] downsampling) {
+            return new CropMetadata(new long[3], 1, 1, level, downsampling.clone());
+        }
+
+        /**
+         * The relation between the pixel grid of this image and that of another one read from the same source, in
+         * pixel-edge coordinates (voxel {@code i} spans {@code [i, i+1]}): {@code q = a * p + b}, per axis. Levels
+         * are assumed to be block-aligned (the usual half-voxel origin shift of downsampled levels).
+         *
+         * @param to the grid to map to
+         * @return {a, b}, each being {x, y, z}
+         * @throws IllegalArgumentException if a downsampling factor is invalid
+         */
+        public double[][] mappingTo(final CropMetadata to) {
+            final double[] a = new double[3];
+            final double[] b = new double[3];
+            for (int d = 0; d < 3; d++) {
+                final double ff = downsampling()[d];
+                final double ft = to.downsampling()[d];
+                if (ff <= 0 || ft <= 0) throw new IllegalArgumentException("Invalid downsampling factor");
+                a[d] = ff / ft;
+                b[d] = a[d] * voxelMin()[d] - to.voxelMin()[d];
+            }
+            return new double[][] { a, b };
+        }
+
+        /**
+         * The voxels of another grid covered by an image on this grid (voxels partially covered are included)
+         *
+         * @param size the size of the image (x, y, z)
+         * @param to   the grid to map to
+         * @return {min, max}, the first and last voxel indices (x, y, z) on the grid of {@code to}
+         * @throws IllegalArgumentException if a downsampling factor is invalid
+         */
+        public long[][] footprintIn(final long[] size, final CropMetadata to) {
+            final double[][] ab = mappingTo(to);
+            final long[] min = new long[3];
+            final long[] max = new long[3];
+            for (int d = 0; d < 3; d++) {
+                // Tolerance for rounding errors of non-integer downsampling factors
+                min[d] = (long) Math.floor(ab[1][d] + 1e-6);
+                max[d] = Math.max(min[d], (long) Math.ceil(ab[0][d] * size[d] + ab[1][d] - 1e-6) - 1);
+            }
+            return new long[][] { min, max };
+        }
+
+        /** A crop of the full resolution level */
+        public CropMetadata(final long[] voxelMin, final int channel, final int frame) {
+            this(voxelMin, channel, frame, 0, new double[] { 1, 1, 1 });
+        }
+    }
 
     /**
      * Stores where a materialized crop comes from as image properties (see
@@ -1199,11 +1265,35 @@ public class ImpUtils {
      */
     public static void setCropMetadata(final ImagePlus imp, final long[] voxelMin, final int channel,
             final int frame) {
+        setCropMetadata(imp, voxelMin, channel, frame, 0, null);
+    }
+
+    /**
+     * As {@link #setCropMetadata(ImagePlus, long[], int, int)}, for a crop read from a resolution level of the
+     * source. Together with the image's calibration, this allows items derived from the crop (e.g., ROIs) to be
+     * mapped back to full resolution.
+     *
+     * @param imp          the crop
+     * @param voxelMin     the minimum voxel index of the crop in the grid of the resolution level it was read from
+     *                     (x, y, z)
+     * @param channel      the (1-based) source channel
+     * @param frame        the (1-based) source frame
+     * @param level        the resolution level the crop was read from (0 is full resolution)
+     * @param downsampling how much coarser that level is than full resolution, along each axis (x, y, z).
+     *                     Ignored for level 0
+     */
+    public static void setCropMetadata(final ImagePlus imp, final long[] voxelMin, final int channel,
+            final int frame, final int level, final double[] downsampling) {
         if (imp == null || voxelMin == null || voxelMin.length != 3) return;
-        imp.setProp(CROP_VERSION_KEY, CROP_VERSION);
+        if (level < 0 || (level > 0 && (downsampling == null || downsampling.length != 3))) return;
+        imp.setProp(CROP_VERSION_KEY, (level > 0) ? CROP_VERSION_LEVELS : CROP_VERSION);
         imp.setProp(CROP_VOXEL_MIN_KEY, voxelMin[0] + "," + voxelMin[1] + "," + voxelMin[2]);
         imp.setProp(CROP_CHANNEL_KEY, String.valueOf(channel));
         imp.setProp(CROP_FRAME_KEY, String.valueOf(frame));
+        if (level > 0) {
+            imp.setProp(CROP_LEVEL_KEY, String.valueOf(level));
+            imp.setProp(CROP_DOWNSAMPLING_KEY, downsampling[0] + "," + downsampling[1] + "," + downsampling[2]);
+        }
     }
 
     /**
@@ -1213,17 +1303,261 @@ public class ImpUtils {
      * @return the metadata, or null if the image has none (or it could not be parsed)
      */
     public static CropMetadata getCropMetadata(final ImagePlus imp) {
-        if (imp == null || !CROP_VERSION.equals(imp.getProp(CROP_VERSION_KEY))) return null;
+        if (imp == null) return null;
+        final String version = imp.getProp(CROP_VERSION_KEY);
+        final boolean hasLevel = CROP_VERSION_LEVELS.equals(version);
+        if (!hasLevel && !CROP_VERSION.equals(version)) return null;
         try {
             final String[] xyz = imp.getProp(CROP_VOXEL_MIN_KEY).split(",");
             if (xyz.length != 3) return null;
             final long[] min = { Long.parseLong(xyz[0].trim()), Long.parseLong(xyz[1].trim()),
                     Long.parseLong(xyz[2].trim()) };
-            return new CropMetadata(min, Integer.parseInt(imp.getProp(CROP_CHANNEL_KEY).trim()),
-                    Integer.parseInt(imp.getProp(CROP_FRAME_KEY).trim()));
+            final int channel = Integer.parseInt(imp.getProp(CROP_CHANNEL_KEY).trim());
+            final int frame = Integer.parseInt(imp.getProp(CROP_FRAME_KEY).trim());
+            if (!hasLevel) return new CropMetadata(min, channel, frame);
+            final int level = Integer.parseInt(imp.getProp(CROP_LEVEL_KEY).trim());
+            final String[] fxyz = imp.getProp(CROP_DOWNSAMPLING_KEY).split(",");
+            if (level < 1 || fxyz.length != 3) return null;
+            final double[] factors = { Double.parseDouble(fxyz[0].trim()), Double.parseDouble(fxyz[1].trim()),
+                    Double.parseDouble(fxyz[2].trim()) };
+            return new CropMetadata(min, channel, frame, level, factors);
         } catch (final NullPointerException | NumberFormatException ex) {
             return null;
         }
+    }
+
+    private static void checkImage(final ImagePlus imp) {
+        if (imp == null) throw new IllegalArgumentException("No image");
+        if (imp.getNChannels() > 1 || imp.getNFrames() > 1 || imp.getBitDepth() == 24)
+            throw new IllegalArgumentException("Only single-channel, single-timepoint, grayscale images are supported");
+    }
+
+    /**
+     * @param imp the image
+     * @return false if the image has 32-bit pixels with non-integer values (or NaN), i.e., if it cannot hold labels
+     */
+    public static boolean isIntegerValued(final ImagePlus imp) {
+        if (imp == null) return false;
+        if (imp.getBitDepth() != 32) return true;
+        final ImageStack stack = imp.getStack();
+        for (int i = 1; i <= stack.getSize(); i++) {
+            for (final float v : (float[]) stack.getProcessor(i).getPixels()) {
+                if (v != Math.rint(v)) return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * @param imp  the image to be mapped by {@link #rescaleLabels(ImagePlus, CropMetadata, CropMetadata,
+     *             ImgUtils.LabelReduction)} or {@link #rescaleIntensity(ImagePlus, CropMetadata, CropMetadata)}
+     * @param from the grid of {@code imp}
+     * @param to   the grid to map to
+     * @return the memory needed for the result, in bytes
+     * @throws IllegalArgumentException if the image is not supported
+     */
+    public static long rescaledImageBytes(final ImagePlus imp, final CropMetadata from, final CropMetadata to) {
+        return rescaledImageBytes(imp, from, to, null);
+    }
+
+    /**
+     * As {@link #rescaledImageBytes(ImagePlus, CropMetadata, CropMetadata)}, for a region of the target grid
+     *
+     * @param imp    the image to be mapped
+     * @param from   the grid of {@code imp}
+     * @param to     the grid to map to
+     * @param target the region of the result, in voxel indices of the grid described by {@code to} (relative to its
+     *               {@link CropMetadata#voxelMin()}). Null for the whole footprint of {@code imp}
+     * @return the memory needed for the result, in bytes
+     * @throws IllegalArgumentException if the image is not supported
+     */
+    public static long rescaledImageBytes(final ImagePlus imp, final CropMetadata from, final CropMetadata to,
+            final net.imglib2.Interval target) {
+        checkImage(imp);
+        final double[][] ab = from.mappingTo(to);
+        final net.imglib2.FinalInterval source = new net.imglib2.FinalInterval(new long[3],
+                new long[] { imp.getWidth() - 1, imp.getHeight() - 1, imp.getNSlices() - 1 });
+        final net.imglib2.Interval region = (target != null) ? target : ImgUtils.mapFootprint(source, ab[0], ab[1]);
+        return net.imglib2.util.Intervals.numElements(region) * (imp.getBitDepth() / 8);
+    }
+
+    /**
+     * Maps a label image (or a binary mask) to the pixel grid of another resolution level of the source it was read
+     * from, without creating new labels (see
+     * {@link ImgUtils#rescaleLabels(net.imglib2.RandomAccessibleInterval, double[], double[], net.imglib2.Interval,
+     * ImgUtils.LabelReduction)}). The result covers the footprint of {@code labels}. It has the type of
+     * {@code labels}, is calibrated for its level, and holds the metadata locating it in the source (see
+     * {@link #getCropMetadata(ImagePlus)}). May take long, and does not need to run on the EDT. Use
+     * {@link #rescaledImageBytes(ImagePlus, CropMetadata, CropMetadata)} to check that the result fits in memory.
+     *
+     * @param labels    the image, with integer labels. Single channel and timepoint
+     * @param from      the grid of {@code labels}, e.g., {@link #getCropMetadata(ImagePlus)}
+     * @param to        the grid to map to, e.g., {@link CropMetadata#ofLevel(int, double[])}
+     * @param reduction the rule used when a voxel of the result covers several voxels of {@code labels}
+     * @return the new image
+     * @throws IllegalArgumentException if the image is not supported (e.g., 32-bit with non-integer values) or the
+     *                                  grids are invalid
+     */
+    public static ImagePlus rescaleLabels(final ImagePlus labels, final CropMetadata from, final CropMetadata to,
+            final ImgUtils.LabelReduction reduction) {
+        return rescaleLabels(labels, from, to, reduction, null);
+    }
+
+    /**
+     * As {@link #rescaleLabels(ImagePlus, CropMetadata, CropMetadata, ImgUtils.LabelReduction)}, computing only a
+     * region of the result (e.g., the window needed at full resolution, instead of the whole footprint)
+     *
+     * @param labels    the image, with integer labels. Single channel and timepoint
+     * @param from      the grid of {@code labels}
+     * @param to        the grid to map to
+     * @param reduction the rule used when a voxel of the result covers several voxels of {@code labels}
+     * @param target    the region of the result, in voxel indices of the grid described by {@code to} (relative to
+     *                  its {@link CropMetadata#voxelMin()}). Voxels outside the footprint of {@code labels} are 0.
+     *                  Null for the whole footprint
+     * @return the new image, holding the position of the region in its metadata
+     * @throws IllegalArgumentException if the image is not supported or the grids are invalid
+     */
+    public static ImagePlus rescaleLabels(final ImagePlus labels, final CropMetadata from, final CropMetadata to,
+            final ImgUtils.LabelReduction reduction, final net.imglib2.Interval target) {
+        checkImage(labels);
+        if (!isIntegerValued(labels))
+            throw new IllegalArgumentException("The image has non-integer values: scale it as an intensity image");
+        return rescale(labels, from, to, reduction, target);
+    }
+
+    /**
+     * As {@link #rescaleLabels(ImagePlus, CropMetadata, CropMetadata, ImgUtils.LabelReduction)}, for an image of
+     * intensity values, which are interpolated when mapped to a finer grid and averaged when mapped to a coarser one
+     * (see {@link ImgUtils#rescaleIntensity(net.imglib2.RandomAccessibleInterval, double[], double[],
+     * net.imglib2.Interval)}). E.g., a probability map computed at a coarse level.
+     *
+     * @param imp  the image. Single channel and timepoint
+     * @param from the grid of {@code imp}, e.g., {@link #getCropMetadata(ImagePlus)}
+     * @param to   the grid to map to, e.g., {@link CropMetadata#ofLevel(int, double[])}
+     * @return the new image
+     * @throws IllegalArgumentException if the image is not supported or the grids are invalid
+     */
+    public static ImagePlus rescaleIntensity(final ImagePlus imp, final CropMetadata from, final CropMetadata to) {
+        return rescaleIntensity(imp, from, to, null);
+    }
+
+    /**
+     * As {@link #rescaleIntensity(ImagePlus, CropMetadata, CropMetadata)}, computing only a region of the result
+     *
+     * @param imp    the image. Single channel and timepoint
+     * @param from   the grid of {@code imp}
+     * @param to     the grid to map to
+     * @param target the region of the result, in voxel indices of the grid described by {@code to} (relative to its
+     *               {@link CropMetadata#voxelMin()}). Null for the whole footprint
+     * @return the new image, holding the position of the region in its metadata
+     * @throws IllegalArgumentException if the image is not supported or the grids are invalid
+     */
+    public static ImagePlus rescaleIntensity(final ImagePlus imp, final CropMetadata from, final CropMetadata to,
+            final net.imglib2.Interval target) {
+        checkImage(imp);
+        return rescale(imp, from, to, null, target);
+    }
+
+    /**
+     * A lazily computed result of mapping an image between grids, see
+     * {@link #rescaleLabelsView(ImagePlus, CropMetadata, CropMetadata, ImgUtils.LabelReduction,
+     * net.imglib2.Interval)}
+     *
+     * @param view the pixels (zero-min). Voxel 0 is the first voxel of the region, i.e., {@code tag.voxelMin()}
+     * @param tag  the grid of {@code view}: the level and the position of its first voxel in the grid of the level
+     * @param <T>  the pixel type
+     */
+    public record ScaledView<T extends RealType<T> & NativeType<T>>(Img<T> view, CropMetadata tag) {
+    }
+
+    /**
+     * As {@link #rescaleLabels(ImagePlus, CropMetadata, CropMetadata, ImgUtils.LabelReduction,
+     * net.imglib2.Interval)}, but nothing is computed (or allocated) until voxels are read: the result is a cell
+     * image whose cells are computed on demand and cached (see
+     * {@link ImgUtils#rescaleLabelsView(RandomAccessibleInterval, double[], double[], net.imglib2.Interval,
+     * ImgUtils.LabelReduction)}). For results that may not fit in memory
+     *
+     * @param labels    the image, with integer labels. Single channel and timepoint
+     * @param from      the grid of {@code labels}
+     * @param to        the grid to map to
+     * @param reduction the rule used when a voxel of the result covers several voxels of {@code labels}
+     * @param target    the region of the result, in voxel indices of the grid described by {@code to}. Null for the
+     *                  whole footprint
+     * @return the view and its metadata
+     * @throws IllegalArgumentException if the image is not supported or the grids are invalid
+     */
+    @SuppressWarnings({ "unchecked", "rawtypes" })
+    public static ScaledView<?> rescaleLabelsView(final ImagePlus labels, final CropMetadata from,
+            final CropMetadata to, final ImgUtils.LabelReduction reduction, final net.imglib2.Interval target) {
+        checkImage(labels);
+        if (!isIntegerValued(labels))
+            throw new IllegalArgumentException("The image has non-integer values: scale it as an intensity image");
+        final double[][] ab = from.mappingTo(to);
+        final RandomAccessibleInterval rai = ImgUtils.getCtSlice3d(labels, 1, 1);
+        final net.imglib2.Interval region = (target != null) ? target : ImgUtils.mapFootprint(rai, ab[0], ab[1]);
+        return new ScaledView(ImgUtils.rescaleLabelsView(rai, ab[0], ab[1], region, reduction),
+                viewTag(region, from, to));
+    }
+
+    /**
+     * As {@link #rescaleLabelsView(ImagePlus, CropMetadata, CropMetadata, ImgUtils.LabelReduction,
+     * net.imglib2.Interval)}, for an image of intensity values
+     *
+     * @param imp    the image. Single channel and timepoint
+     * @param from   the grid of {@code imp}
+     * @param to     the grid to map to
+     * @param target the region of the result, in voxel indices of the grid described by {@code to}. Null for the
+     *               whole footprint
+     * @return the view and its metadata
+     * @throws IllegalArgumentException if the image is not supported or the grids are invalid
+     */
+    @SuppressWarnings({ "unchecked", "rawtypes" })
+    public static ScaledView<?> rescaleIntensityView(final ImagePlus imp, final CropMetadata from,
+            final CropMetadata to, final net.imglib2.Interval target) {
+        checkImage(imp);
+        final double[][] ab = from.mappingTo(to);
+        final RandomAccessibleInterval rai = ImgUtils.getCtSlice3d(imp, 1, 1);
+        final net.imglib2.Interval region = (target != null) ? target : ImgUtils.mapFootprint(rai, ab[0], ab[1]);
+        return new ScaledView(ImgUtils.rescaleIntensityView(rai, ab[0], ab[1], region), viewTag(region, from, to));
+    }
+
+    private static CropMetadata viewTag(final net.imglib2.Interval region, final CropMetadata from,
+            final CropMetadata to) {
+        final long[] min = new long[3];
+        for (int d = 0; d < 3; d++)
+            min[d] = region.min(d) + to.voxelMin()[d];
+        return new CropMetadata(min, from.channel(), from.frame(), to.level(), to.downsampling().clone());
+    }
+
+    // A null reduction maps intensities. A null target is the footprint of the image
+    @SuppressWarnings({ "unchecked", "rawtypes" })
+    private static ImagePlus rescale(final ImagePlus imp, final CropMetadata from, final CropMetadata to,
+            final ImgUtils.LabelReduction reduction, final net.imglib2.Interval box) {
+        final double[][] ab = from.mappingTo(to);
+        final RandomAccessibleInterval rai = ImgUtils.getCtSlice3d(imp, 1, 1);
+        final net.imglib2.Interval target = (box != null) ? box : ImgUtils.mapFootprint(rai, ab[0], ab[1]);
+        final net.imglib2.img.Img scaled = (reduction == null) ? ImgUtils.rescaleIntensity(rai, ab[0], ab[1], target)
+                : ImgUtils.rescaleLabels(rai, ab[0], ab[1], target, reduction);
+        final String title = imp.getTitle() + " (level " + to.level() + ")";
+        ImagePlus result;
+        try {
+            result = ImgUtils.raiToImpFast(scaled, title);
+        } catch (final Exception ex) {
+            SNTUtils.log("raiToImpFast() failed (" + ex + "); falling back to raiToImp().duplicate()");
+            result = ImgUtils.raiToImp(scaled, title).duplicate();
+        }
+        final Calibration cal = imp.getCalibration().copy();
+        cal.pixelWidth *= to.downsampling()[0] / from.downsampling()[0];
+        cal.pixelHeight *= to.downsampling()[1] / from.downsampling()[1];
+        cal.pixelDepth *= to.downsampling()[2] / from.downsampling()[2];
+        result.setCalibration(cal);
+        result.setLut(imp.getProcessor().getLut());
+        result.setDisplayRange(imp.getDisplayRangeMin(), imp.getDisplayRangeMax());
+        final long[] min = new long[3];
+        for (int d = 0; d < 3; d++)
+            min[d] = target.min(d) + to.voxelMin()[d];
+        setCropMetadata(result, min, from.channel(), from.frame(), to.level(), to.downsampling());
+        return result;
     }
 
     /**

@@ -1260,6 +1260,7 @@ public class Bvv extends AbstractBigViewer {
                 cp.removeCard("SNT Controls");
                 cp.addCard("SNT Controls", sntAnnotationsCard, true);
             }
+            readdResolutionLevelsCard(cp);
         });
     }
 
@@ -1522,6 +1523,7 @@ public class Bvv extends AbstractBigViewer {
             // SNT toolbar
             sntAnnotationsCard = sntToolbar(actions);
             bvvFrame.getCardPanel().addCard("SNT Controls", sntAnnotationsCard, true);
+            addResolutionLevelsCard(bvvFrame.getCardPanel(), actions);
             initProgressBar(bvvFrame.getCardPanel());
             installFileDrop(bvvFrame.getCardPanel());
             // Register shortcuts through BDV's keybindings system so they are
@@ -2344,6 +2346,18 @@ public class Bvv extends AbstractBigViewer {
     protected bdv.viewer.SynchronizedViewerState getViewerState() {
         final VolumeViewerPanel p = getViewerPanel();
         return (p == null) ? null : p.state();
+    }
+
+    @Override
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    protected void addSceneSource(final bdv.viewer.Source<?> source, final double min, final double max) {
+        if (bvvHandle == null) throw new IllegalStateException("The viewer is not open");
+        // Pyramid-aware (block-streaming) rendering, as for other multi-resolution sources
+        BvvUtils.preferMultiResolutionIfSafe(source, 0);
+        final BvvStackSource<?> added = BvvFunctions.show((bdv.viewer.Source) source, 1,
+                bvv.vistools.Bvv.options().addTo(bvvHandle));
+        added.setDisplayRange(min, max);
+        multiSources.add(new BvvMultiSource(added));
     }
 
     @Override
@@ -5031,15 +5045,6 @@ public class Bvv extends AbstractBigViewer {
             screenDataCache.clear();
         }
 
-        /**
-         * Patches color and thickness in place for every path in {@code tree}'s cached screen data,
-         * reusing already-projected positions (screenX/Y, worldZ, viewerZ) instead of re-running the
-         * viewer-transform projection. Used for pure selection changes (see {@code Bvv#updateSelection}),
-         * by far the most frequent trigger, which otherwise don't need any geometry recomputed at all.
-         *
-         * @return true if a cached entry was found and patched; false if this tree isn't cached yet
-         *         (nothing to do: the next full sync computes it from scratch anyway)
-         */
         /** Extra screen-space radius (px) added around a selected path for the outline halo. */
         private static final double SELECTION_HALO_MARGIN_PX = 2.5;
 
@@ -5078,6 +5083,15 @@ public class Bvv extends AbstractBigViewer {
             return halo;
         }
 
+        /**
+         * Patches color and thickness in place for every path in {@code tree}'s cached screen data,
+         * reusing already-projected positions (screenX/Y, worldZ, viewerZ) instead of re-running the
+         * viewer-transform projection. Used for pure selection changes (see {@code Bvv#updateSelection}),
+         * by far the most frequent trigger, which otherwise don't need any geometry recomputed at all.
+         *
+         * @return true if a cached entry was found and patched; false if this tree isn't cached yet
+         *         (nothing to do: the next full sync computes it from scratch anyway)
+         */
         boolean recolor(final Tree tree) {
             final TreeScreenData data = screenDataCache.get(tree.getLabel());
             if (data == null) return false;
