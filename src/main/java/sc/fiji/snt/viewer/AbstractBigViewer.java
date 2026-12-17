@@ -654,7 +654,7 @@ public abstract class AbstractBigViewer {
         };
     }
 
-    private static final String LEVELS_CARD = "Coarse ↔ Fine Data Exchange";
+    private static final String LEVELS_CARD = "Multi-level Data Exchange";
     private JComponent resolutionLevelsCard;
 
     /**
